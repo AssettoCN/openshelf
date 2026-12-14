@@ -34,6 +34,43 @@
         },
         "rulesVersion": {
           "$ref": "packaging.schema.json#/$defs/semver"
+        },
+        "selfUpdate": {
+          "type": "object",
+          "description": "Optional companion self-update descriptor for lock/rollback-safe upgrades (additive in 1.1.0).",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "version",
+            "download_url",
+            "whole_sha256",
+            "size"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "$ref": "packaging.schema.json#/$defs/semver"
+            },
+            "download_url": {
+              "$ref": "packaging.schema.json#/$defs/httpsUrl"
+            },
+            "whole_sha256": {
+              "$ref": "packaging.schema.json#/$defs/sha256"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_version": {
+              "$ref": "packaging.schema.json#/$defs/semver"
+            },
+            "published_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
         }
       }
     },
