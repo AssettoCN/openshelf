@@ -39,6 +39,7 @@ SEMVER_RE = re.compile(
     r"(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
     r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"
 )
+SELF_UPDATE_SCHEMA_VERSION_RE = re.compile(r"1\.[1-9]\d*\.(0|[1-9]\d*)")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 MD5_RE = re.compile(r"^[a-f0-9]{32}$")
 RFC3339_RE = re.compile(
@@ -148,6 +149,16 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
 
     if "source" in meta and isinstance(meta["source"], str):
         errors.extend(_check_https_url(meta["source"], "$meta.source"))
+
+    if "selfUpdate" in meta:
+        schema_version = meta.get("schemaVersion")
+        if not isinstance(schema_version, str) or not SELF_UPDATE_SCHEMA_VERSION_RE.fullmatch(
+            schema_version
+        ):
+            errors.append(
+                "$meta.selfUpdate requires $meta.schemaVersion >= 1.1.0 and < 2.0.0 "
+                f"(got {schema_version!r})"
+            )
 
     self_update = meta.get("selfUpdate")
     if isinstance(self_update, dict):

@@ -256,17 +256,53 @@ def test_canonical_index_example_is_1_1_0_with_valid_self_update_and_matching_md
     assert validate.validate_index_md5_semantics(index_bytes, md5_data) == []
 
 
+def test_index_compatibility_with_strict_1_0_schema(schema_bundle):
+    legacy_bundle = validate.load_schema_registry(FIXTURES_DIR / "v1.0.0")
+    payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
+
+    # The strict reader rejects the entire 1.1.0 catalog solely because of the new key.
+    errors = validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle)
+    assert len(errors) == 1
+    assert "$meta" in errors[0] and "selfUpdate" in errors[0]
+    del payload["$meta"]["selfUpdate"]
+    assert validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle) == []
+
+    payload["$meta"]["schemaVersion"] = "1.0.0"
+    assert validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle) == []
+    assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(payload) == []
+
+
+@pytest.mark.parametrize("schema_version", ["1.1.0", "1.2.0"])
 @pytest.mark.parametrize("include_optional", [True, False])
-def test_index_self_update_valid_passes(schema_bundle, include_optional):
+def test_index_self_update_valid_passes(schema_bundle, schema_version, include_optional):
     schemas, registry = schema_bundle
-    payload = _base_index_payload("1.1.0")
+    payload = _base_index_payload(schema_version)
     payload["$meta"]["selfUpdate"] = _valid_self_update(include_optional=include_optional)
 
     assert validate.validate_against_schema(payload, "index.schema.json", schemas, registry) == []
     assert validate.validate_index_semantics(payload, phase1_only=True) == []
 
 
-@pytest.mark.parametrize("schema_version", ["1.0.0", "1.1.0"])
+@pytest.mark.parametrize(
+    ("schema_version", "enabled"),
+    [("1.0.1", True), ("1.0.0", False), ("2.0.0", True)],
+)
+def test_index_self_update_requires_at_least_1_1_0_within_v1(schema_bundle, schema_version, enabled):
+    payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
+    payload["$meta"]["schemaVersion"] = schema_version
+    payload["$meta"]["selfUpdate"]["enabled"] = enabled
+
+    schema_errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert any("$meta.schemaVersion" in err for err in schema_errors)
+    semantic_errors = validate.validate_index_semantics(payload)
+    assert any(
+        "$meta.selfUpdate requires $meta.schemaVersion >= 1.1.0" in err
+        for err in semantic_errors
+    )
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "1.0.1", "1.1.0"])
 def test_index_without_self_update_still_passes(schema_bundle, schema_version):
     schemas, registry = schema_bundle
     payload = _base_index_payload(schema_version)
