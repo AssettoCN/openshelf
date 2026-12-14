@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.0.0",
+  "manifestPath": "manifest.json",
+  "defaultRegistry": {
+    "id": "acmods-official",
+    "name": "ACMods Official Registry",
+    "url": "https://acmods.cn/api/v1/index.json",
+    "md5Url": "https://acmods.cn/api/v1/index-md5.json",
+    "mirrorsUrl": "https://acmods.cn/api/v1/mirrors.json",
+    "priority": 10,
+    "enabled": true,
+    "hostAllowlist": [
+      "acmods.cn",
+      "ghfast.top",
+      "gh-proxy.com",
+      "fastly.jsdelivr.net",
+      "github.com",
+      "objects.githubusercontent.com"
+    ]
+  },
+  "defaultMirrors": [
+    {
+      "id": "ghfast",
+      "baseUrl": "https://ghfast.top",
+      "priority": 10,
+      "region": "CN",
+      "enabled": true,
+      "mode": "prefix"
+    },
+    {
+      "id": "gh-proxy",
+      "baseUrl": "https://gh-proxy.com",
+      "priority": 20,
+      "region": "CN",
+      "enabled": true,
+      "mode": "prefix"
+    },
+    {
+      "id": "jsdelivr-fastly",
+      "baseUrl": "https://fastly.jsdelivr.net/gh",
+      "priority": 30,
+      "region": "GLOBAL",
+      "enabled": true,
+      "mode": "jsdelivr_gh"
+    },
+    {
+      "id": "github-direct",
+      "baseUrl": "https://github.com",
+      "priority": 40,
+      "region": "GLOBAL",
+      "enabled": true,
+      "mode": "direct"
+    }
+  ]
+}

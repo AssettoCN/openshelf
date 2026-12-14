@@ -1,0 +1,113 @@
+# OpenShelf Contract v1 (Normative Specification)
+
+- **Status:** Normative (`schemaVersion: 1.0.0`)
+- **Single Source of Truth:** [`contracts/`](../contracts/)
+- **Rollout Phase:** Phase 1 (`lua_app` only)
+- **Live Catalog API:** `https://acmods.cn/api/v1/index.json`
+
+This document defines the public OpenShelf v1 contract shared by the ACMods platform API, Content Manager (`acmanager://`), and the OpenShelf Lua companion (`apps/lua/openshelf/`).
+
+> **Versioning:** This specification starts at v1.0.0; later versions are additive unless a breaking change is explicitly declared.
+
+---
+
+## 1. Core Architectural Invariants
+
+1. **One App = One Packaging Unit:** Every catalog entry corresponds to either:
+   - **One independent GitHub repository** (`source_zip`), OR
+   - **One standard Release `.zip` archive** (`release_zip`).
+2. **No Nested Subpath Extraction:** OpenShelf v1 completely removes nested subpath slicing from schemas, installers, docs, and tests. Archives are never sliced by arbitrary inner directory paths.
+3. **API-Served Catalog (No Git Catalog Repo):** The legacy `openshelf-index` Git catalog repository is retired. Live catalog payloads are served over HTTPS by the platform API.
+4. **Zero `api.github.com` Traffic from the Companion:** The in-game Lua companion MUST NEVER issue requests to `api.github.com` (avoiding unauthenticated 60 req/hr rate limits and CN connectivity failures). All metadata comes from the platform API; archives come through ordered mirrors or direct release/archive links.
+5. **Phase 1 Scope (`lua_app` Only):** While `index.schema.json` reserves future category names (`python_app`, `csp_script`, `ppfilter`, `sound_mod`, `car`, `track`), Phase 1 strictly emits and accepts only `type: "lua_app"` with `install_target` under `apps/lua/<id>`.
+
+---
+
+## 2. Packaging Modes (`packaging.schema.json`)
+
+Every app entry MUST declare `packaging` as either `release_zip` or `source_zip`:
+
+### 2.1 `release_zip`
+
+- **Source:** Direct HTTPS link to a standard Release `.zip` archive (e.g., `https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>.zip`).
+- **Integrity:** MUST include `whole_sha256` (lowercase 64-character hex SHA-256 of the entire `.zip` byte stream) and `size` (bytes).
+- **Extraction:** Extracted directly into the Assetto Corsa root / `install_target` with `strip_outer_dirs: 0`.
+- **Compatibility:** 100% compatible with Content Manager (`acmanager://`) direct installs and the OpenShelf Lua companion.
+
+### 2.2 `source_zip`
+
+- **Source:** GitHub archive `.zip` pinned to an **exact** `tag` and/or full 40-character `commit` SHA (branch-head archives like `refs/heads/main.zip` are prohibited because their contents are mutable).
+- **Extraction:** Installer MUST strip **exactly one** outer top-level directory (`strip_outer_dirs: 1`), aligned with AstrBot `zip_updater.py` archive extraction semantics, and place the resulting contents into `install_target`.
+- **Integrity:** `size` is required; `whole_sha256` is strongly recommended and validated as 64-hex whenever present.
+
+---
+
+## 3. Contract Payloads
+
+All schemas use **JSON Schema Draft 2020-12** with strict `additionalProperties: false` to protect contract boundaries.
+
+### 3.1 Catalog Index (`index.json` — `index.schema.json`)
+
+Top-level object with `$meta` and `apps[]`:
+
+- **`$meta`**: `schemaVersion` (`3.x.y`), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), and optional `rulesVersion`.
+- **`apps[]`**: Array of entries with globally unique `id`, `name`, `version` (SemVer 2.0.0), `type` (Phase 1: `lua_app`), `install_target`, `packaging` (`release_zip` | `source_zip`), `repo` (`owner/repo`), `tag`/`commit`, `download_url` (HTTPS), `whole_sha256` (64-hex), `size` (bytes), `license` (SPDX), `screenshots` (HTTPS URLs), and `security` (`status`: `pass` | `warn` | `deny`, `rules_version`, `reviewed_at`, optional `findings`).
+
+### 3.2 Change Polling Descriptor (`index-md5.json` — `index-md5.schema.json`)
+
+Lightweight polling endpoint so the companion checks for catalog updates without downloading the full `index.json`:
+
+- `md5`: Lowercase 32-character hex MD5 digest of the **exact UTF-8 bytes** of `index.json`.
+- `size`: Exact UTF-8 byte length of `index.json`.
+- `generatedAt`: RFC 3339 timestamp matching the indexed snapshot.
+- `schemaVersion`: `3.x.y`.
+
+### 3.3 Download Mirrors (`mirrors.json` — `mirrors.schema.json`)
+
+Ordered CN-first fallback chain for fetching GitHub release and source archives:
+
+1. **GHFast** (`region: "CN"`, `priority: 10`)
+2. **GH-Proxy.com** (`region: "CN"`, `priority: 20`)
+3. **jsDelivr / Fastly** (`region: "GLOBAL"`, `priority: 30`)
+4. **GitHub Direct** (`region: "GLOBAL"`, `priority: 40`)
+
+Contract invariants:
+- Entries MUST be ordered by strictly ascending `priority` (lower integer = tried first).
+- Mirror `id` values MUST be unique, `baseUrl` MUST be HTTPS and never `api.github.com`, and at least one mirror MUST be `enabled: true`.
+- Top-level `updatedAt` records the latest mirror list update.
+
+### 3.4 Local Installed-App Manifest (`manifest.json` — `manifest.schema.json`)
+
+Stored locally by the companion to track installed apps and enable clean upgrades and uninstalls:
+
+- `schemaVersion`: `3.x.y`.
+- `apps`: Map keyed by app `id`, each storing `version` (SemVer), `source` (registry id), `sha256` (64-hex), `installedAt` (RFC 3339), and `files[]` (unique, strictly relative paths with no leading slash and no `..` traversal).
+
+### 3.5 Registry Source (`RegistrySource` — `registry-source.schema.json`)
+
+Configures a trusted catalog source for the companion:
+
+- `id`, `url` (HTTPS), optional `md5Url` / `mirrorsUrl`, `priority`, `enabled`, and `hostAllowlist`.
+- The hostname of `url` (and optional companion URLs) MUST appear in `hostAllowlist`.
+- `api.github.com` MUST NEVER appear in `url` or `hostAllowlist`.
+
+### 3.6 Static Security Rules (`contracts/rules/security-rules.json` — `security-rules.schema.json`)
+
+Versioned static analysis rule table evaluated prior to publication:
+
+- **DENY** (automatic rejection): `os.execute` / `io.popen`, privilege escalation & system tampering, obfuscated/encoded dynamic execution or precompiled Lua bytecode, dynamic native library loading (`package.loadlib`, `ffi.load`, Win32 loader APIs), and bundled native executables/DLLs/scripts inside archives.
+- **WARN** (manual review required): ordinary own-config file reads/writes (`io.open`, `ac.INIConfig`), environment variable reads (`os.getenv`), and app-directory filesystem operations (`io.filesystem.*`, `os.remove`, `os.rename`).
+- Each rule carries `{id, severity, pattern, appliesTo, reason, owner}`. Every `pattern` MUST compile as a valid regular expression.
+
+---
+
+## 4. Validation & CI Gate
+
+All public contract changes are gated in CI (`.github/workflows/contracts-ci.yml`) on Python 3.12 with pinned dependencies:
+
+```bash
+python contracts/validate.py
+pytest -q contracts/tests
+```
+
+A repository-wide gate also guarantees that forbidden legacy subpath fields never enter schemas, docs, code, or tests.

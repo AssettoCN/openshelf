@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "1.0.0",
+  "rulesVersion": "1.0.0",
+  "updatedAt": "2026-12-14T00:00:00Z",
+  "rules": [
+    {
+      "id": "SEC-DENY-001",
+      "severity": "DENY",
+      "pattern": "\\b(?:os\\.execute|io\\.popen)\\s*\\(",
+      "appliesTo": ["lua"],
+      "reason": "Direct shell or subprocess execution via os.execute or io.popen is strictly prohibited in OpenShelf Lua apps.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-DENY-002",
+      "severity": "DENY",
+      "pattern": "(?i)(?:\\bShellExecute[AW]?\\b|\\bStart-Process\\b[^\\n]*-Verb\\s+RunAs|\\brunas\\s+/|\\bschtasks\\s+/create|\\breg\\s+(?:add|delete)\\b|\\bpowershell(?:\\.exe)?\\b[^\\n]*-(?:enc|encodedcommand)\\b)",
+      "appliesTo": ["lua", "manifest"],
+      "reason": "Privilege escalation, scheduled task persistence, registry tampering, and encoded PowerShell invocations are forbidden.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-DENY-003",
+      "severity": "DENY",
+      "pattern": "(?:\\bload(?:string)?\\s*\\(\\s*(?:ac\\.base64|base64|string\\.char|bit\\.|zlib)|\\\\x1bLua|\\x1bLua|\\bstring\\.dump\\s*\\()",
+      "appliesTo": ["lua"],
+      "reason": "Obfuscated payloads, precompiled Lua bytecode, and dynamic execution of encoded strings hinder security review and are denied.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-DENY-004",
+      "severity": "DENY",
+      "pattern": "\\b(?:package\\.loadlib|ffi\\.load|LoadLibrary[AW]?|GetProcAddress|VirtualAlloc)\\s*\\(",
+      "appliesTo": ["lua"],
+      "reason": "Dynamic loading of native libraries or raw Win32 memory allocation from Lua apps is strictly denied.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-DENY-005",
+      "severity": "DENY",
+      "pattern": "(?i)\\.(?:exe|dll|sys|msi|bat|cmd|ps1|vbs|scr)$",
+      "appliesTo": ["archive"],
+      "reason": "Lua app archives must not bundle native executables, DLLs, drivers, or Windows shell scripts.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-WARN-001",
+      "severity": "WARN",
+      "pattern": "\\b(?:io\\.open|io\\.lines|ac\\.INIConfig)\\s*\\(",
+      "appliesTo": ["lua"],
+      "reason": "Ordinary file reads or writes for app configuration require reviewer verification that paths stay within the app's own directory.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-WARN-002",
+      "severity": "WARN",
+      "pattern": "\\bos\\.getenv\\s*\\(",
+      "appliesTo": ["lua"],
+      "reason": "Reading environment variables via os.getenv is flagged for manual review to ensure no credential or token harvesting occurs.",
+      "owner": "@AssettoCN/security"
+    },
+    {
+      "id": "SEC-WARN-003",
+      "severity": "WARN",
+      "pattern": "\\b(?:io\\.filesystem\\.(?:mkdir|unlink|rename|copy|scan|writeFile|readFile)|os\\.(?:remove|rename))\\s*\\(",
+      "appliesTo": ["lua"],
+      "reason": "App-directory filesystem operations require reviewer confirmation that all mutations are scoped to the app's install target.",
+      "owner": "@AssettoCN/security"
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acmods.cn/schemas/openshelf/v1/packaging.schema.json",
+  "title": "OpenShelf v1 Packaging Contract",
+  "description": "Defines the two allowed v1 packaging modes: release_zip (direct release archive with whole_sha256) and source_zip (exact tag or commit archive stripping exactly one outer directory). Nested subpath slicing is prohibited.",
+  "oneOf": [
+    { "$ref": "#/$defs/releaseZip" },
+    { "$ref": "#/$defs/sourceZip" }
+  ],
+  "$defs": {
+    "packagingKind": {
+      "type": "string",
+      "enum": ["release_zip", "source_zip"],
+      "description": "Supported v1 archive packaging mode."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Lowercase 64-character hexadecimal SHA-256 digest."
+    },
+    "httpsUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://[^\\s]+$",
+      "description": "Strict HTTPS URL."
+    },
+    "githubRepo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "GitHub repository identifier in owner/repo format."
+    },
+    "gitTag": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s~^:?*\\[\\]\\\\]+$",
+      "description": "Exact Git tag name."
+    },
+    "gitCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$",
+      "description": "Full 40-character lowercase Git commit SHA-1."
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "description": "Semantic Versioning 2.0.0 string."
+    },
+    "releaseZip": {
+      "type": "object",
+      "description": "Standard Release .zip archive verified by whole_sha256, compatible with Content Manager acmanager:// and the OpenShelf companion.",
+      "additionalProperties": false,
+      "required": ["packaging", "download_url", "whole_sha256", "size"],
+      "properties": {
+        "packaging": {
+          "const": "release_zip"
+        },
+        "repo": {
+          "$ref": "#/$defs/githubRepo"
+        },
+        "tag": {
+          "$ref": "#/$defs/gitTag"
+        },
+        "commit": {
+          "$ref": "#/$defs/gitCommit"
+        },
+        "download_url": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "whole_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "strip_outer_dirs": {
+          "type": "integer",
+          "const": 0,
+          "default": 0
+        }
+      }
+    },
+    "sourceZip": {
+      "type": "object",
+      "description": "Exact tag or commit GitHub source archive .zip; installer strips exactly one outer directory.",
+      "additionalProperties": false,
+      "required": ["packaging", "repo", "download_url", "size"],
+      "anyOf": [
+        { "required": ["tag"] },
+        { "required": ["commit"] }
+      ],
+      "properties": {
+        "packaging": {
+          "const": "source_zip"
+        },
+        "repo": {
+          "$ref": "#/$defs/githubRepo"
+        },
+        "tag": {
+          "$ref": "#/$defs/gitTag"
+        },
+        "commit": {
+          "$ref": "#/$defs/gitCommit"
+        },
+        "download_url": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "whole_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "strip_outer_dirs": {
+          "type": "integer",
+          "const": 1,
+          "default": 1
+        }
+      }
+    }
+  }
+}

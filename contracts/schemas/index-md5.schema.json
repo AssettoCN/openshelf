@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acmods.cn/schemas/openshelf/v1/index-md5.schema.json",
+  "title": "OpenShelf v1 Index MD5 Metadata",
+  "description": "Lightweight change-detection descriptor carrying the exact MD5 digest and UTF-8 byte size of index.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["md5", "size", "generatedAt", "schemaVersion"],
+  "properties": {
+    "md5": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$",
+      "description": "Lowercase 32-character hexadecimal MD5 digest of the exact index.json UTF-8 bytes."
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 2,
+      "description": "Exact UTF-8 byte length of index.json."
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  }
+}

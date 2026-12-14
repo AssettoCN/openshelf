@@ -1,0 +1,30 @@
+{
+  "$meta": {
+    "schemaVersion": "1.0.0",
+    "generatedAt": "2026-12-14T00:00:00Z",
+    "source": "https://acmods.cn/api/v1/index.json",
+    "phase": 1,
+    "count": 1
+  },
+  "apps": [
+    {
+      "id": "future-car-mod",
+      "name": "Reserved Future Car Mod",
+      "version": "1.0.0",
+      "type": "car",
+      "install_target": "content/cars/future-car-mod",
+      "packaging": "release_zip",
+      "repo": "AssettoCN/future-car-mod",
+      "download_url": "https://github.com/AssettoCN/future-car-mod/releases/download/v1.0.0/car.zip",
+      "whole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 2048,
+      "license": "MIT",
+      "screenshots": [],
+      "security": {
+        "status": "pass",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-14T00:00:00Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1.0.0",
+  "rulesVersion": "1.0.0",
+  "updatedAt": "2026-12-14T00:00:00Z",
+  "rules": [
+    {
+      "id": "SEC-DENY-099",
+      "severity": "DENY",
+      "pattern": "[unclosed-regex-group",
+      "appliesTo": ["lua"],
+      "reason": "Fixture verifying invalid regular expressions fail contract validation.",
+      "owner": "@AssettoCN/security"
+    }
+  ]
+}

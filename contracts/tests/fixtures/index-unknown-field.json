@@ -1,0 +1,31 @@
+{
+  "$meta": {
+    "schemaVersion": "1.0.0",
+    "generatedAt": "2026-12-14T00:00:00Z",
+    "source": "https://acmods.cn/api/v1/index.json",
+    "phase": 1,
+    "count": 1
+  },
+  "apps": [
+    {
+      "id": "extra-field-app",
+      "name": "Extra Field App",
+      "version": "1.0.0",
+      "type": "lua_app",
+      "install_target": "apps/lua/extra-field-app",
+      "packaging": "release_zip",
+      "repo": "AssettoCN/extra-field-app",
+      "download_url": "https://github.com/AssettoCN/extra-field-app/releases/download/v1.0.0/app.zip",
+      "whole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 1024,
+      "license": "MIT",
+      "screenshots": [],
+      "security": {
+        "status": "pass",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-14T00:00:00Z"
+      },
+      "undocumented_legacy_field": true
+    }
+  ]
+}

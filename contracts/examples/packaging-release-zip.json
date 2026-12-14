@@ -1,0 +1,9 @@
+{
+  "packaging": "release_zip",
+  "repo": "AssettoCN/openshelf",
+  "tag": "v1.0.0",
+  "download_url": "https://github.com/AssettoCN/openshelf/releases/download/v1.0.0/openshelf-v1.0.0.zip",
+  "whole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "size": 48128,
+  "strip_outer_dirs": 0
+}

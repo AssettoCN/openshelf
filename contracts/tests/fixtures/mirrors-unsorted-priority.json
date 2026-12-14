@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-14T00:00:00Z",
+  "mirrors": [
+    {
+      "id": "gh-proxy",
+      "baseUrl": "https://gh-proxy.com",
+      "priority": 20,
+      "region": "CN",
+      "enabled": true
+    },
+    {
+      "id": "ghfast",
+      "baseUrl": "https://ghfast.top",
+      "priority": 10,
+      "region": "CN",
+      "enabled": true
+    }
+  ]
+}

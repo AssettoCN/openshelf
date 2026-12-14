@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acmods.cn/schemas/openshelf/v1/registry-source.schema.json",
+  "title": "OpenShelf v1 Registry Source",
+  "description": "Defines a catalog registry endpoint and its allowed download/API hostnames.",
+  "$ref": "#/$defs/registrySource",
+  "$defs": {
+    "hostname": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$",
+      "description": "Lowercase RFC 1123 DNS hostname."
+    },
+    "registrySource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "url", "priority", "enabled", "hostAllowlist"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,47}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "url": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "md5Url": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "mirrorsUrl": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostAllowlist": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/hostname"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acmods.cn/schemas/openshelf/v1/index.schema.json",
+  "title": "OpenShelf v1 Catalog Index",
+  "description": "Public catalog index served by the platform API (e.g., https://acmods.cn/api/v1/index.json). Phase 1 emits only lua_app entries.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$meta", "apps"],
+  "properties": {
+    "$meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "generatedAt", "source", "phase", "count"],
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "source": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "phase": {
+          "type": "integer",
+          "enum": [1, 2, 3],
+          "description": "Rollout phase; Phase 1 emits only lua_app entries."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rulesVersion": {
+          "$ref": "packaging.schema.json#/$defs/semver"
+        }
+      }
+    },
+    "apps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/appEntry"
+      }
+    }
+  },
+  "$defs": {
+    "appType": {
+      "type": "string",
+      "enum": [
+        "lua_app",
+        "python_app",
+        "csp_script",
+        "ppfilter",
+        "sound_mod",
+        "car",
+        "track"
+      ],
+      "description": "Catalog entry category. Future categories are reserved; Phase 1 emits only lua_app."
+    },
+    "securityReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "rules_version", "reviewed_at"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["pass", "warn", "deny"]
+        },
+        "rules_version": {
+          "$ref": "packaging.schema.json#/$defs/semver"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "findings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^SEC-(DENY|WARN)-[0-9]{3}$"
+          }
+        }
+      }
+    },
+    "appEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "type",
+        "install_target",
+        "packaging",
+        "repo",
+        "download_url",
+        "size",
+        "license",
+        "screenshots",
+        "security"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$",
+          "description": "Globally unique lowercase identifier for the app."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "version": {
+          "$ref": "packaging.schema.json#/$defs/semver"
+        },
+        "type": {
+          "$ref": "#/$defs/appType"
+        },
+        "install_target": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9._-]+)+$",
+          "description": "Relative install directory under the Assetto Corsa root."
+        },
+        "packaging": {
+          "$ref": "packaging.schema.json#/$defs/packagingKind"
+        },
+        "repo": {
+          "$ref": "packaging.schema.json#/$defs/githubRepo"
+        },
+        "tag": {
+          "$ref": "packaging.schema.json#/$defs/gitTag"
+        },
+        "commit": {
+          "$ref": "packaging.schema.json#/$defs/gitCommit"
+        },
+        "download_url": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "whole_sha256": {
+          "$ref": "packaging.schema.json#/$defs/sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "license": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]+(?: (?:OR|AND|WITH) [A-Za-z0-9.-]+)*$",
+          "description": "SPDX license identifier or expression (e.g., MIT, Apache-2.0, GPL-3.0-or-later)."
+        },
+        "homepage": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          }
+        },
+        "screenshots": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "$ref": "packaging.schema.json#/$defs/httpsUrl"
+          }
+        },
+        "security": {
+          "$ref": "#/$defs/securityReview"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "packaging": { "const": "release_zip" } },
+            "required": ["packaging"]
+          },
+          "then": {
+            "required": ["whole_sha256"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "packaging": { "const": "source_zip" } },
+            "required": ["packaging"]
+          },
+          "then": {
+            "anyOf": [
+              { "required": ["tag"] },
+              { "required": ["commit"] }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "lua_app" } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "install_target": {
+                "pattern": "^apps/lua/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

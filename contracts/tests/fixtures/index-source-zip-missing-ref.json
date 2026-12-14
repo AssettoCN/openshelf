@@ -1,0 +1,29 @@
+{
+  "$meta": {
+    "schemaVersion": "1.0.0",
+    "generatedAt": "2026-12-14T00:00:00Z",
+    "source": "https://acmods.cn/api/v1/index.json",
+    "phase": 1,
+    "count": 1
+  },
+  "apps": [
+    {
+      "id": "unpinned-source",
+      "name": "Unpinned Source Zip App",
+      "version": "1.0.0",
+      "type": "lua_app",
+      "install_target": "apps/lua/unpinned-source",
+      "packaging": "source_zip",
+      "repo": "AssettoCN/unpinned-source",
+      "download_url": "https://github.com/AssettoCN/unpinned-source/archive/refs/heads/main.zip",
+      "size": 1024,
+      "license": "MIT",
+      "screenshots": [],
+      "security": {
+        "status": "pass",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-14T00:00:00Z"
+      }
+    }
+  ]
+}

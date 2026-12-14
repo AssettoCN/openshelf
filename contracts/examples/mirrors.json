@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-14T00:00:00Z",
+  "mirrors": [
+    {
+      "id": "ghfast",
+      "name": "GHFast (CN)",
+      "baseUrl": "https://ghfast.top",
+      "priority": 10,
+      "region": "CN",
+      "enabled": true,
+      "mode": "prefix"
+    },
+    {
+      "id": "gh-proxy",
+      "name": "GH-Proxy.com (CN)",
+      "baseUrl": "https://gh-proxy.com",
+      "priority": 20,
+      "region": "CN",
+      "enabled": true,
+      "mode": "prefix"
+    },
+    {
+      "id": "jsdelivr-fastly",
+      "name": "jsDelivr Fastly CDN",
+      "baseUrl": "https://fastly.jsdelivr.net/gh",
+      "priority": 30,
+      "region": "GLOBAL",
+      "enabled": true,
+      "mode": "jsdelivr_gh"
+    },
+    {
+      "id": "github-direct",
+      "name": "GitHub Direct",
+      "baseUrl": "https://github.com",
+      "priority": 40,
+      "region": "GLOBAL",
+      "enabled": true,
+      "mode": "direct"
+    }
+  ]
+}

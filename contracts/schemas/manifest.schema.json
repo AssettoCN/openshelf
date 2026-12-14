@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://acmods.cn/schemas/openshelf/v1/manifest.schema.json",
+  "title": "OpenShelf v1 Local Installed-App Manifest",
+  "description": "Tracks locally installed OpenShelf apps and their owned files for atomic upgrades and clean uninstalls.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "apps"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "apps": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9_-]{1,63}$": {
+          "$ref": "#/$defs/installedApp"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "installedApp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "source", "sha256", "installedAt", "files"],
+      "properties": {
+        "version": {
+          "$ref": "packaging.schema.json#/$defs/semver"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "RegistrySource id that provided this app."
+        },
+        "packaging": {
+          "$ref": "packaging.schema.json#/$defs/packagingKind"
+        },
+        "installTarget": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9._-]+)+$"
+        },
+        "sha256": {
+          "$ref": "packaging.schema.json#/$defs/sha256"
+        },
+        "installedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?!\\\\)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[A-Za-z0-9._/-]+$",
+            "description": "Relative path under Assetto Corsa root owned by this installed app."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+# OpenShelf
+
+OpenShelf is the open-source Assetto Corsa Lua plugin store companion and the public v1 contract source of truth.
+
+OpenShelf 是开源的 Assetto Corsa（神力科莎）Lua 插件商店伴侣客户端与公开 v1 契约规范仓库。
+
+## Highlights / 核心特性
+
+- **Public v1 Contracts (`contracts/`):** JSON Schema (Draft 2020-12), versioned static security rules, canonical examples, validator, and test suite. / 公开 v1 契约（JSON Schema 2020-12、静态安全规则、标准示例与自动化校验）。
+- **Normative Specification (`docs/contract-v1.md`):** 1 App = 1 GitHub repo (`source_zip`) or 1 standard Release `.zip` (`release_zip`), CN-first mirror fallback, zero `api.github.com` requests from the companion, Phase 1 `lua_app` only. / 规范文档：单应用对应独立仓库或标准 Release 压缩包，国内优先镜像回退，客户端零 `api.github.com` 请求，一期仅支持 `lua_app`。
+- **Companion Skeleton (`apps/lua/openshelf/`):** Minimal loadable CSP Lua app skeleton (full companion engine lands in ASS-162). / 最小可加载 CSP Lua 伴侣骨架（完整客户端引擎将在后续里程碑实现）。
+- **Live Catalog API:** Served at `https://acmods.cn/api/v1/index.json` (the legacy `openshelf-index` Git catalog repo is retired). / 实时索引由平台 API 提供，旧版 Git 索引仓库已退役。
+
+## Quick Verification / 本地校验
+
+```bash
+pip install jsonschema==4.23.0 pytest==8.3.4
+python contracts/validate.py
+pytest -q contracts/tests
+```
+
+## Links / 相关文档
+
+- Contract specification: [docs/contract-v1.md](docs/contract-v1.md)
+- Contracts directory: [contracts/README.md](contracts/README.md)
+- Security policy: [SECURITY.md](SECURITY.md)
+- Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Store / platform: <https://acmods.cn/>
+- License: [MIT](LICENSE)

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-14T00:00:00Z",
+  "apps": {
+    "openshelf": {
+      "version": "1.0.0",
+      "source": "acmods-official",
+      "packaging": "release_zip",
+      "installTarget": "apps/lua/openshelf",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "installedAt": "2026-12-14T00:05:00Z",
+      "files": [
+        "apps/lua/openshelf/manifest.ini",
+        "apps/lua/openshelf/openshelf.lua",
+        "apps/lua/openshelf/defaults.json"
+      ]
+    }
+  }
+}

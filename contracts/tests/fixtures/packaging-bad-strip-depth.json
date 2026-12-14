@@ -1,0 +1,8 @@
+{
+  "packaging": "source_zip",
+  "repo": "AssettoCN/sample-telemetry-hud",
+  "tag": "v1.2.0",
+  "download_url": "https://github.com/AssettoCN/sample-telemetry-hud/archive/refs/tags/v1.2.0.zip",
+  "size": 19456,
+  "strip_outer_dirs": 2
+}

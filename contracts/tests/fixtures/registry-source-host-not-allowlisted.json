@@ -1,0 +1,10 @@
+{
+  "id": "rogue-source",
+  "url": "https://untrusted.example.com/api/v1/index.json",
+  "priority": 10,
+  "enabled": true,
+  "hostAllowlist": [
+    "acmods.cn",
+    "github.com"
+  ]
+}

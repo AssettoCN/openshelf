@@ -1,0 +1,30 @@
+{
+  "$meta": {
+    "schemaVersion": "1.0.0",
+    "generatedAt": "2026-12-14T00:00:00Z",
+    "source": "https://acmods.cn/api/v1/index.json",
+    "phase": 1,
+    "count": 1
+  },
+  "apps": [
+    {
+      "id": "bad-sha",
+      "name": "Bad SHA App",
+      "version": "1.0.0",
+      "type": "lua_app",
+      "install_target": "apps/lua/bad-sha",
+      "packaging": "release_zip",
+      "repo": "AssettoCN/bad-sha",
+      "download_url": "https://github.com/AssettoCN/bad-sha/releases/download/v1.0.0/bad-sha.zip",
+      "whole_sha256": "not-a-valid-sha256-digest",
+      "size": 1024,
+      "license": "MIT",
+      "screenshots": [],
+      "security": {
+        "status": "pass",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-14T00:00:00Z"
+      }
+    }
+  ]
+}

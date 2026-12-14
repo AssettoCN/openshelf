@@ -1,0 +1,66 @@
+{
+  "$meta": {
+    "schemaVersion": "1.0.0",
+    "generatedAt": "2026-12-14T00:00:00Z",
+    "source": "https://acmods.cn/api/v1/index.json",
+    "phase": 1,
+    "count": 2,
+    "rulesVersion": "1.0.0"
+  },
+  "apps": [
+    {
+      "id": "openshelf",
+      "name": "OpenShelf Companion",
+      "summary": "Open-source Assetto Corsa Lua plugin store companion.",
+      "author": "AssettoCN",
+      "version": "1.0.0",
+      "type": "lua_app",
+      "install_target": "apps/lua/openshelf",
+      "packaging": "release_zip",
+      "repo": "AssettoCN/openshelf",
+      "tag": "v1.0.0",
+      "download_url": "https://github.com/AssettoCN/openshelf/releases/download/v1.0.0/openshelf-v1.0.0.zip",
+      "whole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 48128,
+      "license": "MIT",
+      "homepage": "https://acmods.cn/",
+      "tags": ["store", "manager", "utility"],
+      "screenshots": [
+        "https://acmods.cn/assets/screenshots/openshelf-main.png"
+      ],
+      "security": {
+        "status": "pass",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-14T00:00:00Z",
+        "findings": []
+      }
+    },
+    {
+      "id": "sample-telemetry-hud",
+      "name": "Sample Telemetry HUD",
+      "summary": "Minimal delta and tyre temperature overlay packaged from an exact Git tag archive.",
+      "author": "AssettoCN",
+      "version": "1.2.0",
+      "type": "lua_app",
+      "install_target": "apps/lua/sample-telemetry-hud",
+      "packaging": "source_zip",
+      "repo": "AssettoCN/sample-telemetry-hud",
+      "tag": "v1.2.0",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "download_url": "https://github.com/AssettoCN/sample-telemetry-hud/archive/refs/tags/v1.2.0.zip",
+      "whole_sha256": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "size": 19456,
+      "license": "Apache-2.0",
+      "tags": ["hud", "telemetry"],
+      "screenshots": [
+        "https://acmods.cn/assets/screenshots/sample-telemetry-hud-1.png"
+      ],
+      "security": {
+        "status": "warn",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-14T00:00:00Z",
+        "findings": ["SEC-WARN-001"]
+      }
+    }
+  ]
+}
