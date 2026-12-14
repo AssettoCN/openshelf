@@ -1,13 +1,13 @@
 # OpenShelf Contract v1 (Normative Specification)
 
-- **Status:** Normative (`schemaVersion: 1.0.0`)
+- **Status:** Normative (`schemaVersion: 1.1.0`)
 - **Single Source of Truth:** [`contracts/`](../contracts/)
 - **Rollout Phase:** Phase 1 (`lua_app` only)
 - **Live Catalog API:** `https://acmods.cn/api/v1/index.json`
 
 This document defines the public OpenShelf v1 contract shared by the ACMods platform API, Content Manager (`acmanager://`), and the OpenShelf Lua companion (`apps/lua/openshelf/`).
 
-> **Versioning:** This specification starts at v1.0.0; later versions are additive unless a breaking change is explicitly declared.
+> **Versioning** — This specification starts at v1.0.0. Later minor versions remain additive unless a breaking change is explicitly declared. The 1.1.0 validator accepts valid 1.0.x catalogs without `$meta.selfUpdate`. Strict 1.0.x validators reject catalogs that include the field. See [Self-update rollout](#self-update-rollout) before publishing it.
 
 ---
 
@@ -50,8 +50,23 @@ All schemas use **JSON Schema Draft 2020-12** with strict `additionalProperties:
 
 Top-level object with `$meta` and `apps[]`:
 
-- **`$meta`**: `schemaVersion` (`3.x.y`), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), and optional `rulesVersion`.
+- **`$meta`**: `schemaVersion` (`1.x.y`), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), optional `rulesVersion`, and optional `selfUpdate` (introduced in `1.1.0`).
+- **`$meta.selfUpdate`** *(optional, `additionalProperties: false`)* describes a companion upgrade with locking and rollback support. If present, `$meta.schemaVersion` MUST be at least `1.1.0` within v1. A `1.0.x` catalog MUST omit this field.
+  - `enabled` *(boolean, required)*: Feature gate / kill-switch controlling whether clients may offer or perform a self-update from this descriptor.
+  - `version` *(SemVer 2.0.0, required)*: Target companion version.
+  - `download_url` *(HTTPS URL, required; never `api.github.com`)*: Release archive URL for the companion update.
+  - `whole_sha256` *(64-character lowercase hex SHA-256, required)*: Whole-archive integrity digest; MUST be verified before applying.
+  - `size` *(integer ≥ 1, required)*: Exact byte length of the release archive.
+  - `min_version` *(SemVer 2.0.0, optional)*: Minimum installed companion version eligible for automatic self-update.
+  - `published_at` *(RFC 3339 UTC timestamp, optional)*: Publication timestamp of the self-update package.
+  - **Lock & rollback semantics:** Before staging an update, the companion MUST acquire a local update lock to prevent concurrent self-update writes. After downloading over HTTPS and verifying both `size` and `whole_sha256`, the companion stages the update and retains a backup of the previous installation so that any verification, extraction, or swap failure rolls back cleanly to the prior working files and releases the lock.
 - **`apps[]`**: Array of entries with globally unique `id`, `name`, `version` (SemVer 2.0.0), `type` (Phase 1: `lua_app`), `install_target`, `packaging` (`release_zip` | `source_zip`), `repo` (`owner/repo`), `tag`/`commit`, `download_url` (HTTPS), `whole_sha256` (64-hex), `size` (bytes), `license` (SPDX), `screenshots` (HTTPS URLs), and `security` (`status`: `pass` | `warn` | `deny`, `rules_version`, `reviewed_at`, optional `findings`).
+
+#### Self-update rollout
+
+`$meta.selfUpdate` is opt-in starting with `1.1.0`. Producers MUST omit the field while serving any strict 1.0.x consumers. They MAY include it only after all consumers of that catalog support 1.1.0.
+
+The strict 1.0.x schema sets `additionalProperties: false` on `$meta`. An unknown `selfUpdate` key therefore causes the validator to reject the **entire catalog**, even when `enabled` is `false`. Producers can continue to omit the field on 1.1.0 and later v1 catalogs.
 
 ### 3.2 Change Polling Descriptor (`index-md5.json` — `index-md5.schema.json`)
 
@@ -60,7 +75,7 @@ Lightweight polling endpoint so the companion checks for catalog updates without
 - `md5`: Lowercase 32-character hex MD5 digest of the **exact UTF-8 bytes** of `index.json`.
 - `size`: Exact UTF-8 byte length of `index.json`.
 - `generatedAt`: RFC 3339 timestamp matching the indexed snapshot.
-- `schemaVersion`: `3.x.y`.
+- `schemaVersion`: `1.x.y`.
 
 ### 3.3 Download Mirrors (`mirrors.json` — `mirrors.schema.json`)
 
@@ -80,7 +95,7 @@ Contract invariants:
 
 Stored locally by the companion to track installed apps and enable clean upgrades and uninstalls:
 
-- `schemaVersion`: `3.x.y`.
+- `schemaVersion`: `1.x.y`.
 - `apps`: Map keyed by app `id`, each storing `version` (SemVer), `source` (registry id), `sha256` (64-hex), `installedAt` (RFC 3339), and `files[]` (unique, strictly relative paths with no leading slash and no `..` traversal).
 
 ### 3.5 Registry Source (`RegistrySource` — `registry-source.schema.json`)

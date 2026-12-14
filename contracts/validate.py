@@ -39,6 +39,7 @@ SEMVER_RE = re.compile(
     r"(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
     r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"
 )
+SELF_UPDATE_SCHEMA_VERSION_RE = re.compile(r"1\.[1-9]\d*\.(0|[1-9]\d*)")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 MD5_RE = re.compile(r"^[a-f0-9]{32}$")
 RFC3339_RE = re.compile(
@@ -148,6 +149,31 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
 
     if "source" in meta and isinstance(meta["source"], str):
         errors.extend(_check_https_url(meta["source"], "$meta.source"))
+
+    if "selfUpdate" in meta:
+        schema_version = meta.get("schemaVersion")
+        if not isinstance(schema_version, str) or not SELF_UPDATE_SCHEMA_VERSION_RE.fullmatch(
+            schema_version
+        ):
+            errors.append(
+                "$meta.selfUpdate requires $meta.schemaVersion >= 1.1.0 and < 2.0.0 "
+                f"(got {schema_version!r})"
+            )
+
+    self_update = meta.get("selfUpdate")
+    if isinstance(self_update, dict):
+        su_url = self_update.get("download_url")
+        if isinstance(su_url, str):
+            errors.extend(_check_https_url(su_url, "$meta.selfUpdate.download_url"))
+        su_version = self_update.get("version")
+        if isinstance(su_version, str) and not SEMVER_RE.match(su_version):
+            errors.append(f"$meta.selfUpdate.version: invalid semver {su_version!r}")
+        su_min_version = self_update.get("min_version")
+        if isinstance(su_min_version, str) and not SEMVER_RE.match(su_min_version):
+            errors.append(f"$meta.selfUpdate.min_version: invalid semver {su_min_version!r}")
+        su_sha256 = self_update.get("whole_sha256")
+        if isinstance(su_sha256, str) and not SHA256_RE.match(su_sha256):
+            errors.append(f"$meta.selfUpdate.whole_sha256: invalid 64-hex sha256 {su_sha256!r}")
 
     if "count" in meta and meta["count"] != len(apps):
         errors.append(f"$meta.count ({meta['count']}) does not match len(apps) ({len(apps)})")

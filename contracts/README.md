@@ -7,8 +7,12 @@ This directory is the single source of truth for public OpenShelf v1 contracts.
 - `schemas/` — JSON Schema (Draft 2020-12) definitions for `index.json`, `index-md5.json`, `mirrors.json`, `manifest.json`, `RegistrySource`, `packaging`, and `security-rules`.
 - `rules/` — versioned static security scan rules table (`security-rules.json`).
 - `examples/` — canonical valid v1 example payloads.
-- `tests/` — pytest suite and negative fixtures (`tests/fixtures/`).
+- `tests/` — pytest suite and fixtures. `tests/fixtures/v1.0.0/` pins the index schema and its packaging dependency from commit `cae636e` for offline compatibility tests.
 - `validate.py` — standalone validator entrypoint used locally and in CI.
+
+## Catalog compatibility
+
+`$meta.selfUpdate` is opt-in and requires `$meta.schemaVersion` of `1.1.0` or later within v1. Producers MUST omit it while serving strict 1.0.x consumers, which reject the entire catalog if the key is present. Emit it only after all consumers of the catalog support 1.1.0. See [Self-update rollout](../docs/contract-v1.md#self-update-rollout).
 
 ## Packaging Invariant
 

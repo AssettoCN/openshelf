@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import re
 import subprocess
 import sys
@@ -61,6 +63,10 @@ def test_cli_validator_exits_zero():
         ("index-bad-semver.json", "index.schema.json"),
         ("index-bad-sha256.json", "index.schema.json"),
         ("index-http-url.json", "index.schema.json"),
+        ("index-selfupdate-bad-sha256.json", "index.schema.json"),
+        ("index-selfupdate-http-url.json", "index.schema.json"),
+        ("index-selfupdate-missing-required.json", "index.schema.json"),
+        ("index-selfupdate-unknown-field.json", "index.schema.json"),
         ("index-source-zip-missing-ref.json", "index.schema.json"),
         ("index-unknown-field.json", "index.schema.json"),
         ("manifest-path-traversal.json", "manifest.schema.json"),
@@ -199,3 +205,177 @@ def test_companion_skeleton_conforms_to_v1_contracts(schema_bundle):
         and re.search(rule["pattern"], lua_src)
     ]
     assert lua_findings == []
+
+
+def _base_index_payload(schema_version: str = "1.1.0") -> dict:
+    return {
+        "$meta": {
+            "schemaVersion": schema_version,
+            "generatedAt": "2026-12-14T00:00:00Z",
+            "source": "https://acmods.cn/api/v1/index.json",
+            "phase": 1,
+            "count": 0,
+        },
+        "apps": [],
+    }
+
+
+def _valid_self_update(*, include_optional: bool = True) -> dict:
+    payload = {
+        "enabled": True,
+        "version": "1.0.1-example.1",
+        "download_url": "https://example.com/AssettoCN/openshelf/releases/download/v1.0.1-example.1/openshelf-v1.0.1-example.1.zip",
+        "whole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 49152,
+    }
+    if include_optional:
+        payload["min_version"] = "1.0.0"
+        payload["published_at"] = "2026-12-14T00:00:00Z"
+    return payload
+
+
+def test_canonical_index_example_is_1_1_0_with_valid_self_update_and_matching_md5(schema_bundle):
+    schemas, registry = schema_bundle
+    index_path = CONTRACTS_DIR / "examples" / "index.json"
+    index_md5_path = CONTRACTS_DIR / "examples" / "index-md5.json"
+
+    index_data = validate.load_json(index_path)
+    md5_data = validate.load_json(index_md5_path)
+    index_bytes = index_path.read_bytes()
+
+    assert index_data["$meta"]["schemaVersion"] == "1.1.0"
+    assert "selfUpdate" in index_data["$meta"]
+    assert md5_data["schemaVersion"] == "1.1.0"
+    assert "selfUpdate" not in md5_data
+    assert md5_data["md5"] == hashlib.md5(index_bytes).hexdigest()
+    assert md5_data["size"] == len(index_bytes)
+
+    assert validate.validate_against_schema(index_data, "index.schema.json", schemas, registry) == []
+    assert validate.validate_index_semantics(index_data, phase1_only=True) == []
+    assert validate.validate_against_schema(md5_data, "index-md5.schema.json", schemas, registry) == []
+    assert validate.validate_index_md5_semantics(index_bytes, md5_data) == []
+
+
+def test_index_compatibility_with_strict_1_0_schema(schema_bundle):
+    legacy_bundle = validate.load_schema_registry(FIXTURES_DIR / "v1.0.0")
+    payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
+
+    # The strict reader rejects the entire 1.1.0 catalog solely because of the new key.
+    errors = validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle)
+    assert len(errors) == 1
+    assert "$meta" in errors[0] and "selfUpdate" in errors[0]
+    del payload["$meta"]["selfUpdate"]
+    assert validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle) == []
+
+    payload["$meta"]["schemaVersion"] = "1.0.0"
+    assert validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle) == []
+    assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(payload) == []
+
+
+@pytest.mark.parametrize("schema_version", ["1.1.0", "1.2.0"])
+@pytest.mark.parametrize("include_optional", [True, False])
+def test_index_self_update_valid_passes(schema_bundle, schema_version, include_optional):
+    schemas, registry = schema_bundle
+    payload = _base_index_payload(schema_version)
+    payload["$meta"]["selfUpdate"] = _valid_self_update(include_optional=include_optional)
+
+    assert validate.validate_against_schema(payload, "index.schema.json", schemas, registry) == []
+    assert validate.validate_index_semantics(payload, phase1_only=True) == []
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "enabled"),
+    [("1.0.1", True), ("1.0.0", False), ("2.0.0", True)],
+)
+def test_index_self_update_requires_at_least_1_1_0_within_v1(schema_bundle, schema_version, enabled):
+    payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
+    payload["$meta"]["schemaVersion"] = schema_version
+    payload["$meta"]["selfUpdate"]["enabled"] = enabled
+
+    schema_errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert any("$meta.schemaVersion" in err for err in schema_errors)
+    semantic_errors = validate.validate_index_semantics(payload)
+    assert any(
+        "$meta.selfUpdate requires $meta.schemaVersion >= 1.1.0" in err
+        for err in semantic_errors
+    )
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "1.0.1", "1.1.0"])
+def test_index_without_self_update_still_passes(schema_bundle, schema_version):
+    schemas, registry = schema_bundle
+    payload = _base_index_payload(schema_version)
+
+    assert validate.validate_against_schema(payload, "index.schema.json", schemas, registry) == []
+    assert validate.validate_index_semantics(payload, phase1_only=True) == []
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    ["enabled", "version", "download_url", "whole_sha256", "size"],
+)
+def test_index_self_update_missing_required_field_fails(schema_bundle, missing_field):
+    schemas, registry = schema_bundle
+    payload = _base_index_payload("1.1.0")
+    su = _valid_self_update(include_optional=True)
+    del su[missing_field]
+    payload["$meta"]["selfUpdate"] = su
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", schemas, registry)
+    assert errors, f"Expected schema error when selfUpdate.{missing_field} is missing"
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("enabled", "true"),
+        ("version", "v1.0.1"),
+        ("download_url", "http://example.com/openshelf.zip"),
+        ("whole_sha256", "ABCDEF" + "0" * 58),
+        ("size", 0),
+        ("min_version", "not-semver"),
+        ("published_at", "not-a-timestamp"),
+    ],
+)
+def test_index_self_update_invalid_field_values_fail(schema_bundle, field, bad_value):
+    schemas, registry = schema_bundle
+    payload = _base_index_payload("1.1.0")
+    su = _valid_self_update(include_optional=True)
+    su[field] = bad_value
+    payload["$meta"]["selfUpdate"] = su
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", schemas, registry)
+    assert errors, f"Expected schema error for invalid selfUpdate.{field}={bad_value!r}"
+
+
+def test_index_self_update_unknown_field_fails(schema_bundle):
+    schemas, registry = schema_bundle
+    payload = _base_index_payload("1.1.0")
+    su = _valid_self_update(include_optional=False)
+    su["extra_field"] = "nope"
+    payload["$meta"]["selfUpdate"] = su
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", schemas, registry)
+    assert errors
+
+
+def test_index_self_update_api_github_disallowed_semantically(schema_bundle):
+    schemas, registry = schema_bundle
+    payload = _base_index_payload("1.1.0")
+    su = _valid_self_update(include_optional=False)
+    su["download_url"] = "https://api.github.com/repos/AssettoCN/openshelf/zipball/v1.0.1"
+    payload["$meta"]["selfUpdate"] = su
+
+    assert validate.validate_against_schema(payload, "index.schema.json", schemas, registry) == []
+    errors = validate.validate_index_semantics(payload, phase1_only=True)
+    assert any("disallowed host 'api.github.com'" in err for err in errors)
+
+
+def test_index_md5_rejects_self_update_field(schema_bundle):
+    schemas, registry = schema_bundle
+    md5_data = copy.deepcopy(validate.load_json(CONTRACTS_DIR / "examples" / "index-md5.json"))
+    md5_data["selfUpdate"] = _valid_self_update(include_optional=False)
+
+    errors = validate.validate_against_schema(md5_data, "index-md5.schema.json", schemas, registry)
+    assert errors

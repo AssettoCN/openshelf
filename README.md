@@ -11,6 +11,12 @@ OpenShelf 是开源的 Assetto Corsa（神力科莎）Lua 插件商店伴侣客�
 - **Companion Skeleton (`apps/lua/openshelf/`):** Minimal loadable CSP Lua app skeleton (full companion engine lands in ASS-162). / 最小可加载 CSP Lua 伴侣骨架（完整客户端引擎将在后续里程碑实现）。
 - **Live Catalog API:** Served at `https://acmods.cn/api/v1/index.json` (the legacy `openshelf-index` Git catalog repo is retired). / 实时索引由平台 API 提供，旧版 Git 索引仓库已退役。
 
+## Catalog compatibility / 索引兼容性
+
+[`$meta.selfUpdate`](docs/contract-v1.md#self-update-rollout) is opt-in and requires `$meta.schemaVersion` of `1.1.0` or later within v1. Producers MUST omit it until all consumers of the catalog support 1.1.0. Strict 1.0.x validators reject the entire catalog if the field is present.
+
+`$meta.selfUpdate` 为可选字段，仅适用于 `$meta.schemaVersion` 为 `1.1.0` 及以上的 v1 索引。在所有使用该索引的客户端都支持 1.1.0 之前，发布方必须省略此字段。严格按 1.0.x 校验的客户端会拒绝包含此字段的整个索引。
+
 ## Quick Verification / 本地校验
 
 ```bash
