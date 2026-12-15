@@ -3,11 +3,13 @@ local hash = require("lib/hash")
 local runtime = { baseline = { version = "0.3.1", build = 4302 } }
 local functions = {
   web = { "get", "request" },
-  io = { "scanZip", "loadFromZip", "save", "createFileDir", "dirExists", "scanDir" },
-  ac = { "uninstallApp", "restartApp", "noticeNewApp", "getPatchVersionCode", "checksumMD5", "checksumSHA256" },
+  io = { "scanZip", "loadFromZip", "load", "save", "createFileDir", "dirExists", "scanDir",
+    "deleteFile", "move", "getAttributes" },
+  ac = { "uninstallApp", "restartApp", "noticeNewApp", "getPatchVersionCode", "checksumMD5", "checksumSHA256",
+    "getFolder", "isLuaAppRunning", "pauseFilesWatching" },
   ui = { "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled" },
   storage = { "read", "writeAtomic" },
-  clock = { "now" },
+  clock = { "now", "nowRFC3339" },
 }
 
 local function index(value, key)
@@ -69,6 +71,7 @@ function runtime.new(environment, options)
   webCapabilities.followsRedirects = not webCapabilities.redirectSafe and field(options, "redirectPolicy") == "follow"
 
   local ini = field(field(environment, "ac"), "INIConfig")
+  adapter.ac.FolderID = field(field(environment, "ac"), "FolderID")
   local hasIni = type(ini) == "function" or type(field(ini, "load")) == "function"
   adapter.capabilities.ac.INIConfig = hasIni
   if hasIni then adapter.ac.INIConfig = ini end

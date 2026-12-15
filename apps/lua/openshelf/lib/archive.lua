@@ -1,0 +1,139 @@
+local hash = require("lib/hash")
+local json = require("lib/json")
+local path = require("lib/path")
+local schema = require("lib/schema")
+
+local archive = {}
+local MiB = 1024 * 1024
+
+function archive.target(value)
+  if type(value) ~= "string" or path.normalize(value) ~= value then return nil end
+  local folder = value:match("^apps/lua/([A-Za-z0-9][A-Za-z0-9._-]*)$")
+  if folder and #folder <= 64 then return folder end
+  return nil
+end
+
+function archive.verify(adapter, app, body, limits)
+  limits = limits or {}
+  if type(body) ~= "string" or not schema.integer(app.size, 1) or #body ~= app.size then
+    return nil, "archive size mismatch"
+  end
+  if #body > (limits.archiveBytes or 128 * MiB) then return nil, "archive exceeds compressed size limit" end
+  if app.packaging ~= "release_zip" and app.packaging ~= "source_zip" then return nil, "invalid packaging" end
+  local expected = app.whole_sha256
+  if (expected ~= nil or app.packaging == "release_zip") and not schema.hex(expected, 64) then
+    return nil, "invalid or missing whole_sha256"
+  end
+  local digest
+  local checksum = adapter.checksum and adapter.checksum.sha256
+  if type(checksum) == "function" then
+    local ok, value = pcall(checksum, body)
+    if ok and schema.hex(value, 64) then digest = value end
+  end
+  digest = digest or hash.sha256(body)
+  if expected and digest ~= expected then return nil, "archive SHA-256 mismatch" end
+  return digest
+end
+
+local function zipCall(fs, method, ...)
+  if type(fs[method]) ~= "function" then return nil, method .. " is unavailable" end
+  local ok, value, err = pcall(fs[method], ...)
+  if not ok then return nil, method .. " failed" end
+  return value, err
+end
+
+local function register(tree, relative, directory)
+  local current = ""
+  local folded = path.caseKey(relative)
+  for segment in relative:gmatch("[^/]+") do
+    current = current == "" and segment or current .. "/" .. segment
+    local key = folded:sub(1, #current)
+    local final = current == relative
+    local isFile = final and not directory
+    local existing = tree[key]
+    if existing then
+      if existing.name ~= current or existing.file ~= isFile or (final and existing.explicit) then
+        return nil, "duplicate or conflicting archive path"
+      end
+      if final then existing.explicit = true end
+    else
+      tree[key] = { name = current, file = isFile, explicit = final }
+    end
+  end
+  return true
+end
+
+local function destination(app, normalized, directory, root)
+  if app.packaging == "release_zip" then
+    local target = app.install_target
+    if normalized:sub(1, #target + 1) == target .. "/" then return normalized end
+    if directory and (normalized == target or target:sub(1, #normalized + 1) == normalized .. "/") then
+      return normalized
+    end
+    return nil, "release entry is outside install_target"
+  end
+  local outer, inner = normalized:match("^([^/]+)/(.+)$")
+  outer = outer or normalized
+  if root and root ~= outer then return nil, "source archive has multiple outer directories" end
+  if not inner and not directory then return nil, "source archive contains a root file" end
+  return inner and (app.install_target .. "/" .. inner) or app.install_target, nil, outer
+end
+
+-- Read each safe entry into bounded staging before the first filesystem mutation.
+function archive.prepare(fs, app, body, limits)
+  limits = limits or {}
+  if not archive.target(app.install_target) then return nil, "invalid install_target" end
+  if app.packaging ~= "release_zip" and app.packaging ~= "source_zip" then return nil, "invalid packaging" end
+  if type(body) ~= "string" or #body == 0 then return nil, "empty archive body" end
+  if #body > (limits.archiveBytes or 128 * MiB) then return nil, "archive exceeds compressed size limit" end
+  local entries, err = zipCall(fs, "scanZip", body)
+  if err then return nil, err end
+  local count = json.arrayLength(entries)
+  if not count or count == 0 then return nil, "empty or malformed ZIP directory" end
+  if count > (limits.entries or 5000) then return nil, "archive exceeds entry limit" end
+
+  local tree, bindings, files, content = {}, {}, {}, {}
+  local root
+  for _, entry in ipairs(entries) do
+    if type(entry) ~= "string" or #entry > 512 or entry:find("\\", 1, true) then
+      return nil, "unsafe archive entry"
+    end
+    local directory = entry:sub(-1) == "/"
+    local relative = directory and entry:sub(1, -2) or entry
+    local normalized = path.normalize(relative)
+    if not normalized then return nil, "unsafe archive entry" end
+    local ok
+    ok, err = register(tree, normalized, directory)
+    if not ok then return nil, err end
+    local target, nextRoot
+    target, err, nextRoot = destination(app, normalized, directory, root)
+    if not target then return nil, err end
+    root = nextRoot or root
+    bindings[#bindings + 1] = { entry = entry, target = target, directory = directory }
+  end
+
+  local total = 0
+  for _, binding in ipairs(bindings) do
+    local bytes
+    bytes, err = zipCall(fs, "loadFromZip", body, binding.entry)
+    if err then return nil, err end
+    if binding.directory then
+      if bytes ~= nil and bytes ~= "" then return nil, "ZIP directory entry contains data" end
+    else
+      if type(bytes) ~= "string" then return nil, "ZIP file could not be extracted" end
+      total = total + #bytes
+      if #bytes > (limits.fileBytes or 32 * MiB) or total > (limits.expandedBytes or 256 * MiB) then
+        return nil, "archive exceeds expanded size limit"
+      end
+      files[#files + 1], content[binding.target] = binding.target, bytes
+    end
+  end
+  if #files == 0 then return nil, "ZIP contains no files" end
+  local unique
+  unique, err = path.checkUnique(files)
+  if not unique then return nil, err end
+  table.sort(files)
+  return { files = files, size = total, read = function(filename) return content[filename] end }
+end
+
+return archive
