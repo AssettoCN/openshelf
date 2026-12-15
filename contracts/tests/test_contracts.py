@@ -212,7 +212,7 @@ def _base_index_payload(schema_version: str = "1.1.0") -> dict:
         "$meta": {
             "schemaVersion": schema_version,
             "generatedAt": "2026-12-14T00:00:00Z",
-            "source": "https://acmods.cn/api/v1/index.json",
+            "source": "https://openshelf.acmods.cn/api/v1/index.json",
             "phase": 1,
             "count": 0,
         },
@@ -245,6 +245,7 @@ def test_canonical_index_example_is_1_1_0_with_valid_self_update_and_matching_md
 
     assert index_data["$meta"]["schemaVersion"] == "1.1.0"
     assert "selfUpdate" in index_data["$meta"]
+    assert all("screenshots" not in app for app in index_data["apps"])
     assert md5_data["schemaVersion"] == "1.1.0"
     assert "selfUpdate" not in md5_data
     assert md5_data["md5"] == hashlib.md5(index_bytes).hexdigest()
@@ -254,6 +255,19 @@ def test_canonical_index_example_is_1_1_0_with_valid_self_update_and_matching_md
     assert validate.validate_index_semantics(index_data, phase1_only=True) == []
     assert validate.validate_against_schema(md5_data, "index-md5.schema.json", schemas, registry) == []
     assert validate.validate_index_md5_semantics(index_bytes, md5_data) == []
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "1.1.0"])
+def test_index_rejects_screenshots_as_additional_property(schema_bundle, schema_version):
+    payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
+    payload["$meta"]["schemaVersion"] = schema_version
+    del payload["$meta"]["selfUpdate"]
+    payload["apps"][0]["screenshots"] = []
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert errors == [
+        "index.schema.json @ apps.0: Additional properties are not allowed ('screenshots' was unexpected)"
+    ]
 
 
 def test_index_compatibility_with_strict_1_0_schema(schema_bundle):

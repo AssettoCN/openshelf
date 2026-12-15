@@ -2,7 +2,7 @@
   "$meta": {
     "schemaVersion": "1.0.0",
     "generatedAt": "2026-12-14T00:00:00Z",
-    "source": "https://acmods.cn/api/v1/index.json",
+    "source": "https://openshelf.acmods.cn/api/v1/index.json",
     "phase": 1,
     "count": 1
   },
@@ -18,7 +18,6 @@
       "download_url": "https://github.com/AssettoCN/unpinned-source/archive/refs/heads/main.zip",
       "size": 1024,
       "license": "MIT",
-      "screenshots": [],
       "security": {
         "status": "pass",
         "rules_version": "1.0.0",
