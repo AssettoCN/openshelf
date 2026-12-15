@@ -105,12 +105,20 @@ return {
   end,
 
   entryWithFakeUi = function(t)
-    local oldScript, oldUi, oldAc, oldIo = _G.script, _G.ui, _G.ac, _G.io
+    local json = require("lib/json")
+    local fixture = require("fake_network")
+    local oldScript, oldUi, oldAc, oldIo, oldWeb = _G.script, _G.ui, _G.ac, _G.io, _G.web
     local oldEntry = package.loaded.openshelf
     local shown = {}
-    local configReads, toggled = 0, false
-    local config = '{"defaultRegistry":{"url":"https://openshelf.acmods.cn/api/v1/index.json"},'
-      .. '"defaultMirrors":[{"id":"ghfast","priority":10,"region":"CN","enabled":true}]}'
+    local configReads, toggled, requests, respond = 0, false, 0
+    local source = {
+      id = "acmods-official", priority = 10, enabled = true, url = "https://openshelf.acmods.cn/api/v1/index.json",
+      hostAllowlist = { "openshelf.acmods.cn", "github.com" },
+    }
+    local config = assert(json.encode({ defaultRegistry = source, defaultMirrors = json.array() }))
+    local inventory = "apps/lua/openshelf/companion-files.txt\napps/lua/openshelf/openshelf.lua\n"
+    local radar = fixture.app("csp-radar")
+    radar.name = "目录中的雷达"
     _G.script, _G.ui = {}, {
       separator = noop,
       textWrapped = function(value) shown[value] = true end,
@@ -121,29 +129,50 @@ return {
         end
       end,
     }
-    _G.ac = { FolderID = { ScriptOrigin = 1024 }, getFolder = function(id)
-      t.equal(id, 1024)
-      return "fake/openshelf"
+    _G.ac = { FolderID = { Root = 42 }, getFolder = function(id)
+      t.equal(id, 42)
+      return "C:/FakeAC"
     end }
-    _G.io = { load = function(path)
-      t.equal(path, "fake/openshelf/defaults.json")
-      configReads = configReads + 1
-      return config
+    _G.io = {
+      getAttributes = function(filename)
+        local directory = filename == "C:/FakeAC/apps" or filename == "C:/FakeAC/apps/lua"
+          or filename == "C:/FakeAC/apps/lua/openshelf"
+        local file = filename:match("/defaults%.json$") or filename:match("/companion%-files%.txt$")
+        return { exists = directory or file ~= nil, isDirectory = directory, isReparsePoint = false }
+      end,
+      load = function(path)
+        if path:match("/companion%-files%.txt$") then return inventory end
+        t.equal(path, "C:/FakeAC/apps/lua/openshelf/defaults.json")
+        configReads = configReads + 1
+        return config
+      end,
+    }
+    _G.web = { get = function(url, callback)
+      t.equal(url, source.url)
+      requests, respond = requests + 1, callback
     end }
     local ok, err = pcall(function()
       package.loaded.openshelf = nil
       require("openshelf")
+      t.equal(requests, 0)
       _G.script.windowMain(0)
-      t.equal(shown["https://openshelf.acmods.cn/api/v1/index.json"], nil)
+      t.equal(shown[source.url], nil)
+      t.equal(shown["正在同步货架…"], true)
+      t.equal(shown["雷达"], nil)
+      t.equal(shown["手电筒"], nil)
+      _G.script.windowMain(0)
+      t.equal(requests, 1)
+      respond(nil, { status = 200, body = assert(json.encode(fixture.index(source, { radar }))) })
       toggled = true
       _G.script.windowMain(0)
     end)
-    _G.script, _G.ui, _G.ac, _G.io = oldScript, oldUi, oldAc, oldIo
+    _G.script, _G.ui, _G.ac, _G.io, _G.web = oldScript, oldUi, oldAc, oldIo, oldWeb
     package.loaded.openshelf = oldEntry
     assert(ok, err)
     t.equal(configReads, 1)
+    t.equal(requests, 1)
     for _, label in ipairs({
-      "OpenShelf", "神力科莎开源插件商店", "离线", "雷达", "手电筒", "https://openshelf.acmods.cn/api/v1/index.json",
+      "OpenShelf", "神力科莎开源插件商店", "在线", "目录中的雷达", source.url,
     }) do
       t.equal(shown[label], true)
     end

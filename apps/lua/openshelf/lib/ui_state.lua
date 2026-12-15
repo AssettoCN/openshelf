@@ -24,18 +24,23 @@ function model.newState(initial)
     query = "",
     connection = initial.connection or "offline",
     catalogStatus = initial.catalogStatus or "idle",
+    catalogStale = initial.catalogStale,
     items = initial.items or {},
     installed = initial.installed,
+    installedError = initial.installedError,
     updates = initial.updates or {},
     progress = initial.progress or {},
     advancedOpen = false,
     source = initial.source,
+    sources = initial.sources or {},
     mirrors = initial.mirrors or {},
     diagnostics = initial.diagnostics or {},
     sourceDraft = nil,
     mirrorPrefix = initial.mirrorPrefix or "",
     mirrorCheck = nil,
     uninstallConfirm = nil,
+    selfUpdate = initial.selfUpdate,
+    feedback = initial.feedback,
   }
 end
 
@@ -91,6 +96,7 @@ function model.newActions(state, hooks)
   local actions = { available = {} }
   for _, name in ipairs({
     "install", "startUpdate", "cancelUpdate", "updateAll", "uninstall", "addSource", "setMirrorEnabled",
+    "refresh", "startSelfUpdate", "cancelSelfUpdate",
   }) do
     actions.available[name] = type(hooks[name]) == "function"
   end
@@ -108,9 +114,26 @@ function model.newActions(state, hooks)
   function actions.toggleAdvanced() state.advancedOpen = not state.advancedOpen end
 
   function actions.install(id)
+    local item = model.findItem(state, id)
     if available.install and state.installed and not installed(id) and not state.progress[id]
-      and state.catalogStatus ~= "bundled" and model.findItem(state, id) then
+      and state.catalogStatus == "ready" and item and not item.blocked then
       hooks.install(id)
+    end
+  end
+
+  function actions.refresh()
+    if available.refresh and state.catalogStatus ~= "loading" then hooks.refresh() end
+  end
+
+  function actions.startSelfUpdate()
+    local update = state.selfUpdate
+    if available.startSelfUpdate and update and not update.pending and not update.progress then hooks.startSelfUpdate() end
+  end
+
+  function actions.cancelSelfUpdate()
+    local update = state.selfUpdate
+    if available.cancelSelfUpdate and update and update.progress and update.progress.cancellable ~= false then
+      hooks.cancelSelfUpdate()
     end
   end
 

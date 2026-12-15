@@ -67,9 +67,11 @@ local function drawApp(view, state, actions, id, item, detailed)
       else
         buttons(view, uninstall)
       end
+    elseif item and item.blocked then
+      view.text("该插件未通过安全审核。", "warning")
     else
       buttons(view, control("安装", "install/" .. id, "primary",
-        available.install and state.installed ~= nil and state.catalogStatus ~= "bundled", actions.install, id))
+        available.install and state.installed ~= nil and state.catalogStatus == "ready", actions.install, id))
     end
   end)
 end
@@ -85,6 +87,9 @@ local function drawDiscover(view, state, actions)
     view.text("正在同步货架…", "muted")
   elseif state.catalogStatus == "error" then
     view.text("同步失败，请稍后再试。", "warning")
+    if actions.available.refresh then
+      buttons(view, control("重新同步", "retry-catalog", nil, true, actions.refresh))
+    end
   elseif state.catalogStatus == "bundled" then
     view.text("目录尚未同步，以下是内置工具介绍。", "muted")
   end
@@ -118,6 +123,8 @@ local function drawInstalled(view, state, actions, updateCount)
   table.sort(ids)
   if state.installed then
     view.text(("已安装 %d · 可更新 %d"):format(#ids, updateCount), "muted")
+  elseif state.installedError then
+    view.text("无法读取本地插件记录。", "warning")
   else
     view.text("正在等待本地插件记录。", "muted")
   end
@@ -135,9 +142,14 @@ local function drawAdvanced(view, state, actions)
 
   view.title("市场源")
   view.card("market-source", false, function()
-    view.text("ACMods 官方源")
+    local source = state.source
+    local custom = source and source.id and source.id ~= "acmods-official"
+    view.text(custom and source.name or "ACMods 官方源")
     if state.source and state.source.url then view.text(state.source.url, "muted", "mono") end
     if not state.source then view.text("暂时无法读取市场源配置。", "muted") end
+    for _, configured in ipairs(state.sources) do
+      if source and configured.id ~= source.id then view.text(configured.url, "muted", "mono") end
+    end
     if state.sourceDraft == nil then
       buttons(view, control("添加自定义源", "edit-source", nil, true, actions.openSourceEditor))
     else
@@ -176,6 +188,25 @@ local function drawAdvanced(view, state, actions)
   end, "well")
 end
 
+local function drawSelfUpdate(view, state, actions)
+  local update = state.selfUpdate
+  if not update then return end
+  view.card("companion-update", true, function()
+    view.title("伴侣有新版本 v" .. update.version)
+    if update.pending or update.progress then
+      local transfer = update.progress or {}
+      view.text(transfer.label or "正在更新伴侣…", "warning")
+      if transfer.fraction then view.progress(transfer.fraction) end
+      if actions.available.cancelSelfUpdate and transfer.cancellable == true then
+        buttons(view, control("取消下载", "cancel-companion", nil, true, actions.cancelSelfUpdate))
+      end
+    else
+      buttons(view, control("更新伴侣", "update-companion", "primary",
+        actions.available.startSelfUpdate, actions.startSelfUpdate))
+    end
+  end)
+end
+
 local function drawConfirmation(view, state, actions, confirmation)
   local item = model.findItem(state, confirmation.id)
   local record = state.installed and state.installed[confirmation.id]
@@ -205,6 +236,12 @@ function ui.renderer(view)
         return
       end
       view.badges({ connectionLabels[state.connection] or connectionLabels.offline }, "status")
+      if state.catalogStale then
+        view.text("正在显示上次同步的目录。", "warning")
+        if actions.available.refresh then buttons(view, control("重新同步", "retry-stale", nil, true, actions.refresh)) end
+      end
+      if state.feedback then view.text(state.feedback.text, state.feedback.tone) end
+      drawSelfUpdate(view, state, actions)
       local updateCount = 0
       for id in pairs(state.installed or {}) do
         if state.updates[id] then updateCount = updateCount + 1 end

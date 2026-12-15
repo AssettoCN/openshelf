@@ -1,10 +1,14 @@
 # OpenShelf Lua Companion (`apps/lua/openshelf`)
 
-Minimal CSP Lua companion aligned with OpenShelf Contract v1.
+OpenShelf brings the Pit Lane v2 catalog, installation, and updates to CSP Lua apps.
+The default window is 340 × 680 and uses its packaged icon and native CSP controls.
 
 - `manifest.ini` describes the CSP Lua app.
 - `defaults.json` defines the default v1 `RegistrySource` and CN-first mirrors.
-- `openshelf.lua` loads the placeholder window.
+- `openshelf.lua` initializes the companion once and renders the active state each frame.
+- `lib/controller.lua` and `lib/ui_feedback.lua` connect catalog and engine callbacks to the view and translate diagnostics.
+- `lib/ui.lua`, `lib/ui_state.lua`, and `lib/ui_csp.lua` provide the Pit Lane view, actions, and CSP renderer.
+- `companion-files.txt` is the shared release inventory for packaging and self-update.
 - `lib/json.lua` and `lib/semver.lua` provide typed JSON containers, deterministic encoding, and SemVer precedence.
 - `lib/path.lua` and `lib/manifest.lua` validate Windows-relative paths and track installed-app ownership.
 - `lib/runtime.lua` and `lib/hash.lua` expose injected CSP capabilities and binary-safe MD5/SHA-256.
@@ -17,7 +21,32 @@ Minimal CSP Lua companion aligned with OpenShelf Contract v1.
 - `lib/engine.lua`, `lib/install_plan.lua`, and `lib/transaction.lua` manage installed apps and file rollback.
 - `lib/selfupdate.lua` gates companion releases and manages the local lock, staged files, and backups.
 
-Run the offline suite from the repository root with `luajit tests/lua/run.lua`.
+### Local verification and build
+
+Run these commands from the repository root after installing the contract test dependencies.
+
+```sh
+luajit tests/lua/run.lua
+python contracts/validate.py
+python -m pytest -q contracts/tests
+python scripts/build_companion.py
+```
+
+The build reads `[ABOUT] VERSION` from `manifest.ini` and prints the ZIP size and SHA-256.
+The output is `dist/openshelf-<VERSION>.zip` with all files under `apps/lua/openshelf/`.
+The builder verifies the entries against `companion-files.txt` and writes them in sorted
+order with fixed timestamps. Extract the ZIP into the AC root so the manifest ends up at
+`apps/lua/openshelf/manifest.ini`. The Companion CI workflow runs the same checks and
+publishes the ZIP as a workflow artifact.
+
+### Runtime and capability checks
+
+The baseline is CSP 0.3.1 build 4302. Older builds display an upgrade prompt. Missing
+filesystem or Web capabilities surface as readable errors or warnings while the window
+remains usable. The catalog starts on the first window render and keeps a verified stale
+catalog visible when all sources fail. The discovery list comes from the catalog and the
+installed list comes from the local manifest. Custom market sources and mirror toggles
+apply for the current companion session.
 
 Use `runtime.new(environment)` with CSP globals at the app entry or fake namespaces in tests.
 `adapter.capabilities` reports available APIs and `adapter.call("web", "get", ...)` wraps
@@ -121,15 +150,17 @@ Use `client.isProtected(appOrId)` for the companion, `client.selfUpdateOffer()` 
 eligibility, and `client.selfUpdate(done)` to apply a selected update. The default
 registry is the update authority, or set `options.selfUpdateSourceId` explicitly.
 Inject `options.currentVersion` as a string or a function when needed. The engine
-otherwise reads the companion's `manifest.ini`. For an existing companion without an
-ownership record, pass the trusted current release inventory as AC-root-relative
-`options.companionFiles` so its shipped files can be replaced. The app cache and
-installed manifest are excluded from archive ownership.
+otherwise reads the companion's `manifest.ini`. The entry point passes the
+AC-root-relative inventory from `companion-files.txt` as `options.companionFiles`
+so a manually installed companion can replace its shipped files on its first update.
+The app cache and installed manifest are excluded from archive ownership. An offer
+appears in the window only after a verified current catalog supplies an eligible update.
 
 The lock and verified backup files are staged under `apps/.openshelf-work`, configurable
 through `options.workDir`. Self-update releases the lock before calling the public
 `ac.restartApp()`. Absent restart support is reported as a warning. If restoration
 itself fails, the backup files remain and the callback reports their location. The
 operator handles locks and interrupted transactions left after process termination.
-CSP exposes ZIP names and extracted bytes through these APIs, so
-the expanded-size limits are checked after CSP returns each individual entry.
+CSP exposes ZIP names and extracted bytes through these APIs, so the expanded-size
+limits are checked after CSP returns each individual entry. Live CSP Web behavior,
+file moves and hot reload, fonts, window scaling, and native dialogs are P4 checks.

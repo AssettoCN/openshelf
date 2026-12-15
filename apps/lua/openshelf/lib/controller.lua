@@ -1,0 +1,260 @@
+local catalog = require("lib/catalog")
+local engine = require("lib/engine")
+local feedback = require("lib/ui_feedback")
+local hash = require("lib/hash")
+local path = require("lib/path")
+local registry = require("lib/registry")
+local ui = require("lib/ui")
+
+local controller = {}
+local companionId = "openshelf"
+local appDir = "apps/lua/openshelf/"
+local icons = { ["csp-radar"] = "radar", ["csp-flashlight"] = "flashlight" }
+local successLabels = { installed = "插件已安装。", updated = "插件已更新。",
+  uninstalled = "插件已卸载。", self_updated = "伴侣已更新。" }
+
+local function readBundled(adapter, name)
+  local read = adapter and adapter.storage and adapter.storage.read
+  if type(read) ~= "function" then return nil, "storage read is unavailable" end
+  local ok, bytes, err = pcall(read, name)
+  if not ok or type(bytes) ~= "string" then return nil, err or "bundled file is unavailable" end
+  return bytes
+end
+
+local function readInventory(adapter)
+  local bytes = readBundled(adapter, "companion-files.txt")
+  if not bytes then return nil end
+  local files, includesInventory = {}, false
+  for filename in bytes:gmatch("[^\r\n]+") do
+    local relative = filename:sub(#appDir + 1)
+    if filename:sub(1, #appDir) ~= appDir or path.normalize(filename) ~= filename
+      or not (relative == "README.md" or relative == "companion-files.txt" or relative == "defaults.json"
+        or relative == "icon.png" or relative == "manifest.ini" or relative == "openshelf.lua"
+        or relative:match("^lib/[a-z_][a-z0-9_]*%.lua$")) then
+      return nil
+    end
+    if relative == "companion-files.txt" then includesInventory = true end
+    files[#files + 1] = filename
+  end
+  if includesInventory and path.checkUnique(files) then return files end
+  return nil
+end
+
+local function copy(record)
+  local result = {}
+  for key, value in pairs(record) do result[key] = value end
+  return result
+end
+
+local function publicSource(source)
+  if not source then return nil end
+  return { id = source.id, name = source.name, url = source.url:match("^[^?]+"), hostAllowlist = source.hostAllowlist }
+end
+
+function controller.new(adapter, options)
+  options = options or {}
+  local state, hooks, app = ui.newState(), {}, {}
+  local bytes, err = readBundled(adapter, "defaults.json")
+  local defaults
+  if bytes then defaults, err = registry.decodeDefaults(bytes) end
+  local inventory, engineClient, catalogClient, latest
+  local started, sequence = false, 0
+  local sources, mirrorSettings = {}, {}
+  local byId = {}
+
+  local function note(message)
+    if not message or state.diagnostics[1] == message then return end
+    table.insert(state.diagnostics, 1, message)
+    if #state.diagnostics > 20 then table.remove(state.diagnostics) end
+  end
+
+  local function publishEvents(details)
+    for _, event in ipairs(details and details.diagnostics or {}) do note(feedback.event(event)) end
+  end
+
+  local function showFeedback(message, tone)
+    state.feedback = { text = message, tone = tone }
+    note(message)
+  end
+
+  local function mapSnapshot(snapshot)
+    local installed = snapshot.installed and {}
+    for id, record in pairs(snapshot.installed or {}) do
+      if id ~= companionId and (not engineClient or not engineClient.isProtected(record)) then
+        installed[id] = { version = record.version, name = byId[id] and byId[id].name or record.name or id }
+      end
+    end
+    state.installed, state.installedError = installed, snapshot.error ~= nil
+    state.updates, state.progress = snapshot.updates or {}, {}
+    for id, record in pairs(snapshot.progress or {}) do
+      if id == companionId then
+        if state.selfUpdate then state.selfUpdate.progress = feedback.progress(record) end
+      else
+        state.progress[id] = feedback.progress(record)
+      end
+    end
+  end
+
+  local function refreshOffer()
+    if state.selfUpdate and state.selfUpdate.pending then return end
+    local offer = engineClient and inventory and latest and not latest.stale and engineClient.selfUpdateOffer()
+    state.selfUpdate = offer and { version = offer.version } or nil
+  end
+
+  local function applyMirrors()
+    local primary = latest and latest.sources[1]
+    local displayed = primary and primary.mirrors or defaults.defaultMirrors
+    state.mirrors = {}
+    for _, original in ipairs(displayed) do
+      local mirror = copy(original)
+      mirror.enabled = mirror.enabled and mirrorSettings[mirror.id] ~= false
+      state.mirrors[#state.mirrors + 1] = mirror
+    end
+    if not engineClient or not latest then return end
+    local result = copy(latest)
+    result.bySource = {}
+    for id, route in pairs(latest.bySource) do
+      local selected = copy(route)
+      selected.mirrors = {}
+      for _, mirror in ipairs(route.mirrors or {}) do
+        if mirror.enabled and mirrorSettings[mirror.id] ~= false then
+          selected.mirrors[#selected.mirrors + 1] = mirror
+        end
+      end
+      result.bySource[id] = selected
+    end
+    engineClient.setCatalog(result)
+  end
+
+  local function sync()
+    if not catalogClient then return end
+    sequence = sequence + 1
+    local request = sequence
+    state.connection, state.catalogStatus, state.catalogStale = "syncing", "loading", false
+    catalogClient.sync(#sources > 1 and sources or nil, function(result, failure, report)
+      if request ~= sequence then return end
+      publishEvents(result or report)
+      if not result then
+        state.connection, state.catalogStatus = "offline", "error"
+        latest, state.items, byId = nil, {}, {}
+        if engineClient then engineClient.setCatalog(nil) end
+        note(feedback.reason(failure, "暂时无法同步货架，请稍后重试。"))
+      else
+        latest, state.items, byId = result, {}, {}
+        state.connection, state.catalogStatus, state.catalogStale = result.stale and "offline" or "online", "ready", result.stale
+        local primary = result.sources[1]
+        state.source = publicSource(primary and primary.source or defaults.defaultRegistry)
+        state.sources = { state.source }
+        for _, source in ipairs(sources) do
+          if source.id ~= state.source.id then state.sources[#state.sources + 1] = publicSource(source) end
+        end
+        for _, raw in ipairs(result.apps) do
+          if raw.id ~= companionId and (not engineClient or not engineClient.isProtected(raw)) then
+            local item = { id = raw.id, name = raw.name, version = raw.version,
+              summary = raw.summary, tags = raw.tags or {}, icon = icons[raw.id],
+              blocked = raw.security and raw.security.status == "deny" or false }
+            state.items[#state.items + 1], byId[raw.id] = item, item
+          end
+        end
+      end
+      applyMirrors()
+      refreshOffer()
+    end)
+  end
+
+  local function done(result, failure, details)
+    publishEvents(result or details)
+    local warnings = (result or details or {}).warnings or {}
+    for _, message in ipairs(warnings) do note(feedback.reason(message, "CSP 或文件系统返回了提示。")) end
+    if not result then
+      showFeedback(feedback.reason(failure), failure == "cancelled" and "muted" or "warning")
+    elseif result.status == "skipped" then
+      showFeedback(feedback.reason(result.reason, "当前没有可用的伴侣更新。"), "muted")
+    elseif result.succeeded then
+      showFeedback(("全部更新 · 成功 %d · 失败 %d · 跳过 %d"):format(#result.succeeded, #result.failed, #result.skipped),
+        #result.failed > 0 and "warning" or "cool")
+      for _, item in ipairs(result.failed) do note(feedback.reason(item.error, "有插件更新失败。")) end
+      for _, item in ipairs(result.skipped) do note(feedback.reason(item.reason, "已跳过暂不可更新的插件。")) end
+    else
+      local message = successLabels[result.status] or "操作已完成。"
+      if #warnings > 0 then message = message .. " " .. feedback.reason(warnings[1], "详情见诊断日志。") end
+      showFeedback(message, #warnings > 0 and "warning" or "cool")
+    end
+    refreshOffer()
+  end
+
+  if defaults then
+    sources[1] = defaults.defaultRegistry
+    state.source = publicSource(sources[1])
+    state.sources = { state.source }
+    applyMirrors()
+  end
+  if not defaults or (adapter.csp and adapter.csp.status == "below_baseline") then
+    state.catalogStatus, state.installedError = "error", true
+    local message = defaults and "请将 CSP 升级至 0.3.1 build 4302 或更新版本。"
+      or feedback.reason(options.initError or err, "无法读取伴侣配置。")
+    showFeedback(message, "warning")
+  else
+    inventory = readInventory(adapter)
+    if not inventory then note("无法读取伴侣文件清单，自更新暂不可用。") end
+    catalogClient = (options.newCatalog or catalog.new)(adapter, defaults)
+    engineClient, err = (options.newEngine or engine.new)(adapter, defaults, {
+      onState = mapSnapshot, companionFiles = inventory,
+    })
+    if engineClient then
+      mapSnapshot(engineClient.snapshot())
+      hooks.install = function(id) engineClient.install(id, done) end
+      hooks.startUpdate = function(id) engineClient.update(id, done) end
+      hooks.cancelUpdate = function(id)
+        local ok, failure = engineClient.cancel(id)
+        if not ok then showFeedback(feedback.reason(failure), "warning") end
+      end
+      hooks.updateAll = function(ids) engineClient.updateAll(ids, done) end
+      hooks.uninstall = function(id) engineClient.uninstall(id, done) end
+      hooks.startSelfUpdate = function()
+        state.selfUpdate.pending = true
+        engineClient.selfUpdate(function(result, failure, details)
+          state.selfUpdate.pending, state.selfUpdate.progress = false, nil
+          done(result, failure, details)
+        end)
+      end
+      hooks.cancelSelfUpdate = function() hooks.cancelUpdate(companionId) end
+    else
+      state.installedError = true
+      showFeedback(feedback.reason(err, "安装引擎暂不可用。"), "warning")
+    end
+    hooks.refresh = sync
+    hooks.setMirrorEnabled = function(id, enabled)
+      mirrorSettings[id] = enabled
+      applyMirrors()
+    end
+    hooks.addSource = function(url)
+      local host = registry.host(url)
+      if not host then showFeedback("请输入有效的 HTTPS 市场源。", "warning"); return false end
+      for _, source in ipairs(sources) do
+        if source.url == url then showFeedback("该市场源已添加。", "muted"); return false end
+      end
+      local allowlist = { host }
+      for _, candidate in ipairs(defaults.defaultRegistry.hostAllowlist) do
+        if candidate ~= host then allowlist[#allowlist + 1] = candidate end
+      end
+      local source = { id = "custom-" .. hash.md5(url), name = host, url = url, hostAllowlist = allowlist,
+        priority = 1000, enabled = true }
+      if not registry.validate(source) then showFeedback("市场源未通过验证。", "warning"); return false end
+      sources[#sources + 1] = source
+      state.sources[#state.sources + 1] = publicSource(source)
+      sync()
+      return true
+    end
+  end
+
+  app.state, app.actions = state, ui.newActions(state, hooks)
+  function app.start()
+    if started then return end
+    started = true
+    sync()
+  end
+  return app
+end
+
+return controller
