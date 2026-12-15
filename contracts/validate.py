@@ -221,10 +221,6 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
         if "homepage" in app and isinstance(app["homepage"], str):
             errors.extend(_check_https_url(app["homepage"], f"{prefix}.homepage"))
 
-        for s_idx, shot in enumerate(app.get("screenshots", [])):
-            if isinstance(shot, str):
-                errors.extend(_check_https_url(shot, f"{prefix}.screenshots[{s_idx}]"))
-
         security = app.get("security", {})
         rules_ver = security.get("rules_version", "")
         if not isinstance(rules_ver, str) or not SEMVER_RE.match(rules_ver):

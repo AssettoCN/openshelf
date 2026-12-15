@@ -4,7 +4,7 @@
   "priority": 10,
   "enabled": true,
   "hostAllowlist": [
-    "acmods.cn",
+    "openshelf.acmods.cn",
     "github.com"
   ]
 }

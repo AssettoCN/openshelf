@@ -2,7 +2,7 @@
   "$meta": {
     "schemaVersion": "1.1.0",
     "generatedAt": "2026-12-14T00:00:00Z",
-    "source": "https://acmods.cn/api/v1/index.json",
+    "source": "https://openshelf.acmods.cn/api/v1/index.json",
     "phase": 1,
     "count": 2,
     "rulesVersion": "1.0.0",
@@ -32,11 +32,8 @@
       "whole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 48128,
       "license": "MIT",
-      "homepage": "https://acmods.cn/",
+      "homepage": "https://openshelf.acmods.cn/",
       "tags": ["store", "manager", "utility"],
-      "screenshots": [
-        "https://acmods.cn/assets/screenshots/openshelf-main.png"
-      ],
       "security": {
         "status": "pass",
         "rules_version": "1.0.0",
@@ -61,9 +58,6 @@
       "size": 19456,
       "license": "Apache-2.0",
       "tags": ["hud", "telemetry"],
-      "screenshots": [
-        "https://acmods.cn/assets/screenshots/sample-telemetry-hud-1.png"
-      ],
       "security": {
         "status": "warn",
         "rules_version": "1.0.0",

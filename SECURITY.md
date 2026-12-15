@@ -18,7 +18,7 @@ Submitted OpenShelf apps are evaluated against the versioned static ruleset in [
 If you discover a security vulnerability in the OpenShelf companion, contract validation logic, or a catalogued app:
 
 1. **Do not** open a public GitHub issue with exploit details.
-2. Use GitHub's private Security Advisory ("Report a vulnerability") on `AssettoCN/openshelf`, or contact the maintainers via <https://acmods.cn/>.
+2. Use GitHub's private Security Advisory ("Report a vulnerability") on `AssettoCN/openshelf`, or contact the maintainers via <https://openshelf.acmods.cn/>.
 3. Include reproduction steps, affected version/commit, and impact assessment.
 
 We aim to acknowledge reports within 72 hours.

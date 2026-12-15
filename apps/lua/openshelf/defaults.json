@@ -4,13 +4,13 @@
   "defaultRegistry": {
     "id": "acmods-official",
     "name": "ACMods Official Registry",
-    "url": "https://acmods.cn/api/v1/index.json",
-    "md5Url": "https://acmods.cn/api/v1/index-md5.json",
-    "mirrorsUrl": "https://acmods.cn/api/v1/mirrors.json",
+    "url": "https://openshelf.acmods.cn/api/v1/index.json",
+    "md5Url": "https://openshelf.acmods.cn/api/v1/index-md5.json",
+    "mirrorsUrl": "https://openshelf.acmods.cn/api/v1/mirrors.json",
     "priority": 10,
     "enabled": true,
     "hostAllowlist": [
-      "acmods.cn",
+      "openshelf.acmods.cn",
       "ghfast.top",
       "gh-proxy.com",
       "fastly.jsdelivr.net",

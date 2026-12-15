@@ -3,11 +3,11 @@
 - **Status:** Normative (`schemaVersion: 1.1.0`)
 - **Single Source of Truth:** [`contracts/`](../contracts/)
 - **Rollout Phase:** Phase 1 (`lua_app` only)
-- **Live Catalog API:** `https://acmods.cn/api/v1/index.json`
+- **Live Catalog API:** `https://openshelf.acmods.cn/api/v1/index.json`
 
 This document defines the public OpenShelf v1 contract shared by the ACMods platform API, Content Manager (`acmanager://`), and the OpenShelf Lua companion (`apps/lua/openshelf/`).
 
-> **Versioning** — This specification starts at v1.0.0. Later minor versions remain additive unless a breaking change is explicitly declared. The 1.1.0 validator accepts valid 1.0.x catalogs without `$meta.selfUpdate`. Strict 1.0.x validators reject catalogs that include the field. See [Self-update rollout](#self-update-rollout) before publishing it.
+> **Versioning** — This specification starts at v1.0.0. Later minor versions remain additive unless a breaking change is explicitly declared. Catalogs that conform to the current app-entry schema may use 1.0.x metadata when they omit `$meta.selfUpdate`. Strict 1.0.x validators reject catalogs that include the field. See [Self-update rollout](#self-update-rollout) before publishing it.
 
 ---
 
@@ -60,7 +60,7 @@ Top-level object with `$meta` and `apps[]`:
   - `min_version` *(SemVer 2.0.0, optional)*: Minimum installed companion version eligible for automatic self-update.
   - `published_at` *(RFC 3339 UTC timestamp, optional)*: Publication timestamp of the self-update package.
   - **Lock & rollback semantics:** Before staging an update, the companion MUST acquire a local update lock to prevent concurrent self-update writes. After downloading over HTTPS and verifying both `size` and `whole_sha256`, the companion stages the update and retains a backup of the previous installation so that any verification, extraction, or swap failure rolls back cleanly to the prior working files and releases the lock.
-- **`apps[]`**: Array of entries with globally unique `id`, `name`, `version` (SemVer 2.0.0), `type` (Phase 1: `lua_app`), `install_target`, `packaging` (`release_zip` | `source_zip`), `repo` (`owner/repo`), `tag`/`commit`, `download_url` (HTTPS), `whole_sha256` (64-hex), `size` (bytes), `license` (SPDX), `screenshots` (HTTPS URLs), and `security` (`status`: `pass` | `warn` | `deny`, `rules_version`, `reviewed_at`, optional `findings`).
+- **`apps[]`**: Array of entries with globally unique `id`, `name`, `version` (SemVer 2.0.0), `type` (Phase 1: `lua_app`), `install_target`, `packaging` (`release_zip` | `source_zip`), `repo` (`owner/repo`), `tag`/`commit`, `download_url` (HTTPS), `whole_sha256` (64-hex), `size` (bytes), `license` (SPDX), and `security` (`status`: `pass` | `warn` | `deny`, `rules_version`, `reviewed_at`, optional `findings`).
 
 #### Self-update rollout
 

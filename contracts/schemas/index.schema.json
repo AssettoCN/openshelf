@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://acmods.cn/schemas/openshelf/v1/index.schema.json",
   "title": "OpenShelf v1 Catalog Index",
-  "description": "Public catalog index served by the platform API (e.g., https://acmods.cn/api/v1/index.json). Phase 1 emits only lua_app entries.",
+  "description": "Public catalog index served by the platform API (e.g., https://openshelf.acmods.cn/api/v1/index.json). Phase 1 emits only lua_app entries.",
   "type": "object",
   "additionalProperties": false,
   "required": ["$meta", "apps"],
@@ -143,7 +143,6 @@
         "download_url",
         "size",
         "license",
-        "screenshots",
         "security"
       ],
       "properties": {
@@ -214,13 +213,6 @@
           "items": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
-          }
-        },
-        "screenshots": {
-          "type": "array",
-          "maxItems": 12,
-          "items": {
-            "$ref": "packaging.schema.json#/$defs/httpsUrl"
           }
         },
         "security": {
