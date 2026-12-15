@@ -41,7 +41,7 @@ function fixtures.new(options)
         return true
       end,
     },
-  })
+  }, { redirectPolicy = options.redirectPolicy })
   return fake
 end
 

@@ -81,8 +81,8 @@ end
 
 -- Returns an enabled/allowed list and records why the default list was selected.
 function mirrors.resolve(adapter, source, defaults, callback)
+  local diagnostics = {}
   if not source.mirrorsUrl then
-    local diagnostics = {}
     local selected = mirrors.defaultsFor(source, defaults, diagnostics)
     for _, item in ipairs(diagnostics) do item.time = net.now(adapter) end
     return callback(selected, diagnostics)
@@ -90,17 +90,18 @@ function mirrors.resolve(adapter, source, defaults, callback)
   net.get(adapter, source, source.mirrorsUrl, function(body, err)
     local list
     if body then list, err = mirrors.parse(body) end
-    local diagnostics = {}
     local selected
     if list then
-      diagnostics[1] = event(source, nil, "mirrors", "remote", "info")
+      diagnostics[#diagnostics + 1] = event(source, nil, "mirrors", "remote", "info")
       selected = eligible(source, list, diagnostics)
     else
-      diagnostics[1] = event(source, nil, "mirrors", "fallback", "warn", err)
+      diagnostics[#diagnostics + 1] = event(source, nil, "mirrors", "fallback", "warn", err)
       selected = mirrors.defaultsFor(source, defaults, diagnostics)
     end
     for _, item in ipairs(diagnostics) do item.time = net.now(adapter) end
     callback(selected, diagnostics)
+  end, function(item)
+    diagnostics[#diagnostics + 1] = item
   end)
 end
 
@@ -220,6 +221,9 @@ function mirrors.new(adapter, options)
               record(candidate, "circuit_open", "warn")
             end
             attempt(i + 1)
+          end, function(item)
+            item.mirrorId = candidate.mirrorId
+            net.record(adapter, diagnostics, item)
           end)
           return
         end

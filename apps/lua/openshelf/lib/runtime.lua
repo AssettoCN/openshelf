@@ -52,7 +52,7 @@ local function callResult(label, ok, ...)
   return nil, label .. " failed: " .. tostring((...))
 end
 
-function runtime.new(environment)
+function runtime.new(environment, options)
   local adapter = { capabilities = { checksum = {} }, checksum = {} }
   for group, names in pairs(functions) do
     local namespace = field(environment, group)
@@ -64,8 +64,9 @@ function runtime.new(environment)
     end
     adapter.capabilities[group], adapter[group] = available, api
   end
-  -- Trusted injected transports can expose redirects as HTTP responses.
-  adapter.capabilities.web.redirectSafe = field(field(environment, "web"), "redirectSafe") == true
+  local webCapabilities = adapter.capabilities.web
+  webCapabilities.redirectSafe = field(field(environment, "web"), "redirectSafe") == true
+  webCapabilities.followsRedirects = not webCapabilities.redirectSafe and field(options, "redirectPolicy") == "follow"
 
   local ini = field(field(environment, "ac"), "INIConfig")
   local hasIni = type(ini) == "function" or type(field(ini, "load")) == "function"

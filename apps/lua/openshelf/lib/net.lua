@@ -33,13 +33,21 @@ local function responseError(err, response)
   return nil, status
 end
 
--- The injected transport returns 3xx responses without contacting the Location URL.
-function net.get(adapter, source, url, callback)
+function net.get(adapter, source, url, callback, recordDiagnostic)
   local host, err = registry.allows(source, url)
   if not host then return callback(nil, err) end
   local capabilities = adapter.capabilities and adapter.capabilities.web
-  if not capabilities or not capabilities.redirectSafe then return callback(nil, "redirect-safe web adapter is unavailable") end
-  if not capabilities.get and not capabilities.request then return callback(nil, "web GET is unavailable") end
+  if not capabilities or (not capabilities.get and not capabilities.request) then
+    return callback(nil, "web GET is unavailable")
+  end
+  if capabilities.redirectSafe ~= true then
+    if capabilities.followsRedirects ~= true then return callback(nil, "web redirect policy is unconfigured") end
+    if type(recordDiagnostic) ~= "function" then return callback(nil, "redirect-following requests require diagnostics") end
+    recordDiagnostic({
+      sourceId = source.id, host = host, action = "request", level = "warn", status = "redirect_follow",
+      message = "transport follows redirects; only the initial URL is validated",
+    })
+  end
 
   local starting, received = true, false
   local pendingBody, pendingError, pendingStatus, pendingResponse

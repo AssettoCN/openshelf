@@ -64,6 +64,32 @@ return {
     fixture.assertSafe(t, fake)
   end,
 
+  redirectFollowingCspTransportSyncsAndReportsEveryRequest = function(t)
+    local fake = fixture.new({ redirectSafe = false, redirectPolicy = "follow", requestOnly = true })
+    local source = fixture.source("primary", 1, true)
+    source.mirrorsUrl = "https://primary.example/mirrors.json"
+    local client = catalog.new(fake.adapter)
+    fixture.serve(fake, source, { fixture.app("demo") })
+    fake.routes[source.mirrorsUrl] = { body = t.read("contracts/examples/mirrors.json") }
+
+    local result = assert(sync(client, { source }))
+    t.equal(result.apps[1].id, "demo")
+    t.equal(result.bySource.primary.mirrors[1].id, "ghfast")
+    t.equal(table.concat(fake.requests, ","), table.concat({ source.md5Url, source.url, source.mirrorsUrl }, ","))
+    local warnings = 0
+    for _, event in ipairs(result.diagnostics) do
+      if event.status == "redirect_follow" then
+        warnings = warnings + 1
+        t.equal(event.sourceId, source.id)
+        t.equal(event.host, "primary.example")
+        t.equal(event.level, "warn")
+      end
+    end
+    t.equal(warnings, #fake.requests)
+    t.equal(#result.warnings, warnings)
+    fixture.assertSafe(t, fake)
+  end,
+
   rejectsMismatchedBody = function(t)
     local fake = fixture.new()
     local source = fixture.source("primary", 1, true)

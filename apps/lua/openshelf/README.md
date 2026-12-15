@@ -49,8 +49,23 @@ archive integrity before installation. The default circuit opens after two failu
 and cools down for 300 seconds using the injected `clock.now()` in seconds.
 The jsDelivr rule handles raw GitHub content pinned to a full commit SHA.
 
-The injected `web.get(url, callback)` or `web.request("GET", url, callback)` must
-return HTTP redirects as responses without following them. Set `web.redirectSafe = true`
-on that transport before passing it to `runtime.new(environment)`. The documented CSP Web
-API follows redirects, so it needs a redirect-safe transport before live catalog sync can
-be enabled. The offline suites use an injected transport and in-memory storage.
+### Redirect policy
+
+For a no-follow transport, set `environment.web.redirectSafe = true` and call
+`runtime.new(environment)`. The adapter reports `capabilities.web.redirectSafe = true`.
+Its `web.get(url, callback)` or `web.request("GET", url, callback)` returns a 3xx response
+for OpenShelf to reject without requesting the redirect target.
+
+CSP's built-in Web API follows redirects. To opt in, pass it through
+`runtime.new({ web = web, io = io, ac = ac, storage = storage, clock = clock }, { redirectPolicy = "follow" })`.
+Check `adapter.capabilities.web.get` or `adapter.capabilities.web.request` for method
+availability and `adapter.capabilities.web.followsRedirects` for the selected policy.
+A transport marked `redirectSafe` takes precedence over the follow option.
+
+Both policies check each initial HTTPS URL against the exact source host allowlist
+and block `api.github.com` before sending it to the transport. In follow mode, CSP
+controls subsequent requests and OpenShelf cannot verify their destinations. Every
+dispatched follow-mode request emits a `redirect_follow` warning in catalog or mirror
+diagnostics. Calls to `net.get` in follow mode require a diagnostic callback as the
+fifth argument. A transport with neither policy configured is unavailable to the
+network layer. The offline suites exercise both policies with injected transports.

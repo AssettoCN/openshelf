@@ -2,6 +2,7 @@ local catalog = require("lib/catalog")
 local fixture = require("fake_network")
 local json = require("lib/json")
 local mirrors = require("lib/mirrors")
+local net = require("lib/net")
 
 local function list()
   return json.array({
@@ -180,6 +181,7 @@ return {
     t.reject("all mirror candidates failed", result, err)
     t.equal(#fake.requests, 3)
     t.equal(assert(event(diagnostics, "failed", "ghfast")).message, "HTTP 302")
+    t.equal(event(diagnostics, "redirect_follow"), nil)
     t.equal(assert(json.encode(diagnostics)):find("secret", 1, true), nil)
     fixture.assertSafe(t, fake)
   end,
@@ -191,7 +193,40 @@ return {
     local result, err, diagnostics = fetch(client, source, fixture.app("demo"), list())
     t.reject("all mirror candidates failed", result, err)
     t.equal(#fake.requests, 0)
-    t.equal(assert(event(diagnostics, "failed", "ghfast")).message, "redirect-safe web adapter is unavailable")
+    t.equal(assert(event(diagnostics, "failed", "ghfast")).message, "web redirect policy is unconfigured")
+  end,
+
+  followsOnlyWithOptInAndReportsInitialHost = function(t)
+    local source = fixture.source("primary", 1)
+    local fake = fixture.new({ redirectSafe = false, redirectPolicy = "follow" })
+    local client = assert(mirrors.new(fake.adapter))
+    for _, url in ipairs({
+      "http://github.com/archive", "https://github.com.evil/archive", "https://github.com@evil.com/archive",
+      "https://github.com:443/archive", "https://github.com./archive", "https://api.github.com/archive",
+      "https://github.com/archive?next=api.github.com",
+    }) do
+      t.reject("original URL rejected", fetch(client, source, url, list()))
+    end
+    t.equal(#fake.requests, 0)
+
+    local url = fixture.app("demo").download_url .. "?token=private"
+    net.get(fake.adapter, source, url, function(body, err) t.reject("require diagnostics", body, err) end)
+    t.equal(#fake.requests, 0)
+
+    fake.routes["https://ghfast.top/" .. url] = { status = 503, body = "failed" }
+    fake.routes["https://gh-proxy.com/" .. url] = { status = 200, body = "final archive bytes" }
+    local result, err, diagnostics = fetch(client, source, url, list())
+    t.equal(err, nil)
+    t.equal(result.body, "final archive bytes")
+    t.equal(result.mirrorId, "proxy")
+    t.equal(#fake.requests, 2)
+    t.equal(assert(event(diagnostics, "redirect_follow", "ghfast")).host, "ghfast.top")
+    local warning = assert(event(diagnostics, "redirect_follow", "proxy"))
+    t.equal(warning.host, "gh-proxy.com")
+    t.equal(warning.level, "warn")
+    t.equal(warning.message, "transport follows redirects; only the initial URL is validated")
+    t.equal(assert(json.encode(diagnostics)):find("private", 1, true), nil)
+    fixture.assertSafe(t, fake)
   end,
 
   catalogAttachesMirrorLists = function(t)

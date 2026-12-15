@@ -185,7 +185,7 @@ local function syncSource(adapter, source, defaults, active, emit, complete)
       end
       emit({ sourceId = source.id, action = "sync", status = "updated", level = "info", cached = false })
       use(data, false)
-    end)
+    end, emit)
   end
 
   if not source.md5Url then return loadIndex() end
@@ -204,7 +204,7 @@ local function syncSource(adapter, source, defaults, active, emit, complete)
       return use(cache.data, true)
     end
     loadIndex(fingerprint)
-  end)
+  end, emit)
 end
 
 -- Results must be in source priority order. The original catalog objects retain their wire shape.

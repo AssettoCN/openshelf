@@ -4,6 +4,25 @@ local runtime = require("lib/runtime")
 local function noop() end
 
 return {
+  redirectPolicies = function(t)
+    local web = { get = noop, request = noop }
+    local unconfigured = runtime.new({ web = web }).capabilities.web
+    t.equal(unconfigured.redirectSafe, false)
+    t.equal(unconfigured.followsRedirects, false)
+
+    local following = runtime.new({ web = web }, { redirectPolicy = "follow" }).capabilities.web
+    t.equal(following.get, true)
+    t.equal(following.request, true)
+    t.equal(following.redirectSafe, false)
+    t.equal(following.followsRedirects, true)
+    t.equal(web.redirectSafe, nil)
+
+    local strict = runtime.new({ web = { get = noop, redirectSafe = true } },
+      { redirectPolicy = "follow" }).capabilities.web
+    t.equal(strict.redirectSafe, true)
+    t.equal(strict.followsRedirects, false)
+  end,
+
   fullCapabilities = function(t)
     local md5Calls, shaCalls = 0, 0
     local env = {
