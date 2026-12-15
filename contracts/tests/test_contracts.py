@@ -14,6 +14,7 @@ import pytest
 CONTRACTS_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = CONTRACTS_DIR.parent
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+V1_0_SCHEMAS_DIR = FIXTURES_DIR / "v1.0.0"
 
 if str(CONTRACTS_DIR) not in sys.path:
     sys.path.insert(0, str(CONTRACTS_DIR))
@@ -38,6 +39,17 @@ def test_all_schemas_load_and_are_draft_2020_12(schema_bundle):
         "security-rules.schema.json",
     }
     assert expected.issubset(schemas.keys())
+
+
+@pytest.mark.parametrize(
+    ("schema_dir", "expected_count"),
+    [(validate.SCHEMAS_DIR, 7), (V1_0_SCHEMAS_DIR, 2)],
+)
+def test_schema_ids_use_stable_v1_base_uri(schema_dir, expected_count):
+    schemas, _ = validate.load_schema_registry(schema_dir)
+    assert len(schemas) == expected_count
+    for filename, schema in schemas.items():
+        assert schema["$id"].startswith("https://acmods.cn/schemas/openshelf/v1/"), schema_dir / filename
 
 
 def test_canonical_examples_and_repo_pass_all_checks():
@@ -257,22 +269,35 @@ def test_canonical_index_example_is_1_1_0_with_valid_self_update_and_matching_md
     assert validate.validate_index_md5_semantics(index_bytes, md5_data) == []
 
 
-@pytest.mark.parametrize("schema_version", ["1.0.0", "1.1.0"])
-def test_index_rejects_screenshots_as_additional_property(schema_bundle, schema_version):
+@pytest.mark.parametrize(
+    ("schema_version", "schema_dir"),
+    [
+        ("1.0.0", validate.SCHEMAS_DIR),
+        ("1.0.1", validate.SCHEMAS_DIR),
+        ("1.0.42", validate.SCHEMAS_DIR),
+        ("1.1.0", validate.SCHEMAS_DIR),
+        ("1.0.0", V1_0_SCHEMAS_DIR),
+        ("1.0.1", V1_0_SCHEMAS_DIR),
+        ("1.0.42", V1_0_SCHEMAS_DIR),
+    ],
+)
+def test_index_rejects_screenshots_as_additional_property(schema_version, schema_dir):
+    bundle = validate.load_schema_registry(schema_dir)
     payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
     payload["$meta"]["schemaVersion"] = schema_version
-    if schema_version == "1.0.0":
+    if schema_version.startswith("1.0."):
         del payload["$meta"]["selfUpdate"]
-    payload["apps"][0]["screenshots"] = ["https://openshelf.acmods.cn/assets/screenshots/example.png"]
+    assert validate.validate_against_schema(payload, "index.schema.json", *bundle) == []
 
-    errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    payload["apps"][0]["screenshots"] = ["https://openshelf.acmods.cn/assets/screenshots/example.png"]
+    errors = validate.validate_against_schema(payload, "index.schema.json", *bundle)
     assert errors == [
         "index.schema.json @ apps.0: Additional properties are not allowed ('screenshots' was unexpected)"
     ]
 
 
 def test_index_compatibility_with_strict_1_0_schema(schema_bundle):
-    legacy_bundle = validate.load_schema_registry(FIXTURES_DIR / "v1.0.0")
+    legacy_bundle = validate.load_schema_registry(V1_0_SCHEMAS_DIR)
     payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
 
     # The strict reader rejects the entire 1.1.0 catalog solely because of the new key.
@@ -286,12 +311,6 @@ def test_index_compatibility_with_strict_1_0_schema(schema_bundle):
     assert validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle) == []
     assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
     assert validate.validate_index_semantics(payload) == []
-
-    payload["apps"][0]["screenshots"] = ["https://openshelf.acmods.cn/assets/screenshots/example.png"]
-    errors = validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle)
-    assert errors == [
-        "index.schema.json @ apps.0: Additional properties are not allowed ('screenshots' was unexpected)"
-    ]
 
 
 @pytest.mark.parametrize("schema_version", ["1.1.0", "1.2.0"])
