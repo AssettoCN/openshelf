@@ -105,20 +105,49 @@ return {
   end,
 
   entryWithFakeUi = function(t)
-    local oldScript, oldUi = _G.script, _G.ui
+    local oldScript, oldUi, oldAc, oldIo = _G.script, _G.ui, _G.ac, _G.io
+    local oldEntry = package.loaded.openshelf
     local shown = {}
+    local configReads, toggled = 0, false
+    local config = '{"defaultRegistry":{"url":"https://openshelf.acmods.cn/api/v1/index.json"},'
+      .. '"defaultMirrors":[{"id":"ghfast","priority":10,"region":"CN","enabled":true}]}'
     _G.script, _G.ui = {}, {
-      header = function(value) shown.header = value end,
-      text = noop, separator = noop, textWrapped = noop, offsetCursorY = noop,
-      textDisabled = function(value) shown.registry = value end,
+      separator = noop,
+      textWrapped = function(value) shown[value] = true end,
+      button = function(label)
+        if toggled and label:find("###advanced", 1, true) then
+          toggled = false
+          return true
+        end
+      end,
     }
+    _G.ac = { FolderID = { ScriptOrigin = 1024 }, getFolder = function(id)
+      t.equal(id, 1024)
+      return "fake/openshelf"
+    end }
+    _G.io = { load = function(path)
+      t.equal(path, "fake/openshelf/defaults.json")
+      configReads = configReads + 1
+      return config
+    end }
     local ok, err = pcall(function()
+      package.loaded.openshelf = nil
       require("openshelf")
       _G.script.windowMain(0)
+      t.equal(shown["https://openshelf.acmods.cn/api/v1/index.json"], nil)
+      toggled = true
+      _G.script.windowMain(0)
     end)
-    _G.script, _G.ui = oldScript, oldUi
+    _G.script, _G.ui, _G.ac, _G.io = oldScript, oldUi, oldAc, oldIo
+    package.loaded.openshelf = oldEntry
     assert(ok, err)
-    t.equal(shown.header, "OpenShelf Companion")
-    assert(shown.registry:find("https://openshelf.acmods.cn/api/v1/index.json", 1, true))
+    t.equal(configReads, 1)
+    for _, label in ipairs({
+      "OpenShelf", "神力科莎开源插件商店", "离线", "雷达", "手电筒", "https://openshelf.acmods.cn/api/v1/index.json",
+    }) do
+      t.equal(shown[label], true)
+    end
+    t.equal(shown["已安装"], nil)
+    t.equal(shown["可更新"], nil)
   end,
 }

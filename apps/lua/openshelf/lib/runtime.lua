@@ -7,7 +7,15 @@ local functions = {
     "deleteFile", "move", "getAttributes" },
   ac = { "uninstallApp", "restartApp", "noticeNewApp", "getPatchVersionCode", "checksumMD5", "checksumSHA256",
     "getFolder", "isLuaAppRunning", "pauseFilesWatching" },
-  ui = { "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled" },
+  ui = {
+    "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled",
+    "button", "inputText", "setNextItemWidth", "checkbox", "progressBar",
+    "childWindow", "availableSpaceX", "sameLine", "getCursor", "getCursorX", "setCursorX",
+    "dummy", "beginGroup", "endGroup", "measureText", "itemRectMin", "itemRectMax",
+    "drawRect", "drawRectFilled", "drawLine", "drawCircle", "drawText",
+    "pushStyleColor", "popStyleColor", "pushStyleVar", "popStyleVar", "pushFont", "popFont",
+    "pushDisabled", "popDisabled", "modalDialog",
+  },
   storage = { "read", "writeAtomic" },
   clock = { "now", "nowRFC3339" },
 }
@@ -69,6 +77,16 @@ function runtime.new(environment, options)
   local webCapabilities = adapter.capabilities.web
   webCapabilities.redirectSafe = field(field(environment, "web"), "redirectSafe") == true
   webCapabilities.followsRedirects = not webCapabilities.redirectSafe and field(options, "redirectPolicy") == "follow"
+
+  local ui = field(environment, "ui")
+  for _, name in ipairs({ "StyleColor", "StyleVar", "Font", "WindowFlags", "InputTextFlags" }) do
+    local values = field(ui, name)
+    adapter.capabilities.ui[name] = type(values) == "table"
+    if adapter.capabilities.ui[name] then adapter.ui[name] = values end
+  end
+  local scriptOrigin = tonumber(field(field(field(environment, "ac"), "FolderID"), "ScriptOrigin"))
+  adapter.capabilities.ac.scriptOrigin = scriptOrigin ~= nil
+  adapter.ac.scriptOrigin = scriptOrigin
 
   local ini = field(field(environment, "ac"), "INIConfig")
   adapter.ac.FolderID = field(field(environment, "ac"), "FolderID")
