@@ -261,8 +261,9 @@ def test_canonical_index_example_is_1_1_0_with_valid_self_update_and_matching_md
 def test_index_rejects_screenshots_as_additional_property(schema_bundle, schema_version):
     payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
     payload["$meta"]["schemaVersion"] = schema_version
-    del payload["$meta"]["selfUpdate"]
-    payload["apps"][0]["screenshots"] = []
+    if schema_version == "1.0.0":
+        del payload["$meta"]["selfUpdate"]
+    payload["apps"][0]["screenshots"] = ["https://openshelf.acmods.cn/assets/screenshots/example.png"]
 
     errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
     assert errors == [
@@ -285,6 +286,12 @@ def test_index_compatibility_with_strict_1_0_schema(schema_bundle):
     assert validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle) == []
     assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
     assert validate.validate_index_semantics(payload) == []
+
+    payload["apps"][0]["screenshots"] = ["https://openshelf.acmods.cn/assets/screenshots/example.png"]
+    errors = validate.validate_against_schema(payload, "index.schema.json", *legacy_bundle)
+    assert errors == [
+        "index.schema.json @ apps.0: Additional properties are not allowed ('screenshots' was unexpected)"
+    ]
 
 
 @pytest.mark.parametrize("schema_version", ["1.1.0", "1.2.0"])
