@@ -7,7 +7,11 @@
 
 This document defines the public OpenShelf v1 contract shared by the ACMods platform API, Content Manager (`acmanager://`), and the OpenShelf Lua companion (`apps/lua/openshelf/`).
 
-> **Versioning** — This specification starts at v1.0.0. Later minor versions remain additive unless a breaking change is explicitly declared. Catalogs that conform to the current app-entry schema may use 1.0.x metadata when they omit `$meta.selfUpdate`. Strict 1.0.x validators reject catalogs that include the field. See [Self-update rollout](#self-update-rollout) before publishing it.
+> **Versioning** — This specification starts at v1.0.0. Later minor versions remain additive unless a breaking change is explicitly declared.
+>
+> Compatibility with the repository's current 1.0.x schema requires the entire catalog to satisfy the schema in `contracts/tests/fixtures/v1.0.0/` and omit `$meta.selfUpdate`. The schema forbids unknown fields in `$meta`. See [Self-update rollout](#self-update-rollout) before publishing `$meta.selfUpdate`.
+>
+> This compatibility statement applies to the schemas as updated during the prerelease removal of `screenshots`. The early v1.0.0 schema required `screenshots`. The removal updated the current catalog schema and the v1.0.0 compatibility fixture in the same commit. The example catalog kept its `schemaVersion` at `1.1.0`.
 
 ---
 
@@ -45,6 +49,8 @@ Every app entry MUST declare `packaging` as either `release_zip` or `source_zip`
 ## 3. Contract Payloads
 
 All schemas use **JSON Schema Draft 2020-12** with strict `additionalProperties: false` to protect contract boundaries.
+
+The seven schemas in `contracts/schemas/` and the two schemas in the v1.0.0 compatibility fixture deliberately retain `https://acmods.cn/schemas/openshelf/v1/` as their `$id` base URI to keep relative `$ref` resolution stable. Any future migration of this base URI MUST update all nine `$id` values together.
 
 ### 3.1 Catalog Index (`index.json` — `index.schema.json`)
 
