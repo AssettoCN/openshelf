@@ -1,7 +1,10 @@
 package.path = "apps/lua/openshelf/?.lua;tests/lua/?.lua;" .. package.path
 
--- Register each suite here so the runner works with standard Lua 5.1 filesystem APIs.
-local suites = { "test_json", "test_semver", "test_path", "test_manifest", "test_runtime", "test_hash", "test_defaults" }
+local ok, suites, discoveryError = pcall(function() return require("discover")() end)
+if not ok or not suites then
+  io.stderr:write("FAIL test discovery\n" .. tostring(discoveryError or suites) .. "\n")
+  os.exit(1)
+end
 local passed, failed = 0, 0
 local checks = {}
 

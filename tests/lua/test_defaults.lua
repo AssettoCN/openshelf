@@ -16,9 +16,7 @@ return {
     end
     t.equal(#defaults.defaultRegistry.hostAllowlist, #registry.hostAllowlist)
     t.equal(allowed["openshelf.acmods.cn"], true)
-    for _, host in ipairs(registry.hostAllowlist) do
-      if host ~= "acmods.cn" then t.equal(allowed[host], true) end
-    end
+    for _, host in ipairs(registry.hostAllowlist) do t.equal(allowed[host], true) end
     t.equal(#defaults.defaultMirrors, #mirrors)
     for i, mirror in ipairs(mirrors) do
       t.equal(allowed[mirror.baseUrl:match("^https://([^/]+)")], true)

@@ -1,0 +1,291 @@
+local catalog = require("lib/catalog")
+local hash = require("lib/hash")
+local index = require("lib/index")
+local json = require("lib/json")
+local fixture = require("fake_network")
+
+local function sync(client, sources)
+  local result, err, report
+  client.sync(sources, function(value, failure, details) result, err, report = value, failure, details end)
+  return result, err, report
+end
+
+local function hasEvent(events, status, message)
+  for _, event in ipairs(events) do
+    if event.status == status and (not message or (event.message or ""):find(message, 1, true)) then return true end
+  end
+  return false
+end
+
+return {
+  acceptsCanonicalScope = function(t)
+    local body = t.read("contracts/examples/index.json")
+    local data = assert(index.decode(body))
+    t.equal(#data.apps, 2)
+    t.equal(data["$meta"].selfUpdate.enabled, true)
+    local meta = assert(index.decodeFingerprint(t.read("contracts/examples/index-md5.json")))
+    t.equal(meta.size, #body)
+    t.reject("lua_app", index.decode(t.read("contracts/tests/fixtures/index-phase1-non-lua-type.json")))
+    t.reject("duplicate app id", index.decode(t.read("contracts/tests/fixtures/index-duplicate-id.json")))
+    t.reject("count", index.decode('{"$meta":{"schemaVersion":"1.0.0","source":"https://a.example","generatedAt":"2026-01-01T00:00:00Z","phase":1,"count":1},"apps":[]}'))
+  end,
+
+  md5HitAndChange = function(t)
+    local fake = fixture.new()
+    local client = catalog.new(fake.adapter)
+    local source = fixture.source("primary", 1, true)
+    local bytes = fixture.serve(fake, source, { fixture.app("demo") })
+    local first = assert(sync(client, { source }))
+    local filename = assert(catalog.cachePath(source.id))
+    t.equal(first.fromCache, false)
+    t.equal(first.stale, false)
+    t.equal(first.bySource.primary.index.apps[1]._sourceId, nil)
+    t.equal(first.apps[1]._sourceId, source.id)
+    t.equal(#fake.requests, 2)
+    t.equal(fake.requests[1], source.md5Url)
+    t.equal(fake.requests[2], source.url)
+    t.equal(fake.writes[1], filename)
+    t.equal(assert(json.decode(fake.files[filename])).index, bytes)
+    fake.requests = {}
+    fake.routes[source.url] = { error = "unexpected catalog request" }
+    local hit = assert(sync(catalog.new(fake.adapter), { source }))
+    t.equal(hit.fromCache, true)
+    t.equal(hit.stale, false)
+    t.equal(#fake.requests, 1)
+    t.equal(fake.requests[1], source.md5Url)
+    t.equal(#fake.writes, 1)
+    t.equal(hasEvent(hit.diagnostics, "hit"), true)
+    fixture.serve(fake, source, { fixture.app("demo", "1.0.1") })
+    local changed = assert(sync(client, { source }))
+    t.equal(changed.apps[1].version, "1.0.1")
+    t.equal(changed.fromCache, false)
+    t.equal(fake.requests[3], source.url)
+    t.equal(#fake.writes, 2)
+    fixture.assertSafe(t, fake)
+  end,
+
+  rejectsMismatchedBody = function(t)
+    local fake = fixture.new()
+    local source = fixture.source("primary", 1, true)
+    local client = catalog.new(fake.adapter)
+    local body = fixture.serve(fake, source, { fixture.app("demo") })
+    local fingerprint = fixture.fingerprint(body)
+    fingerprint.size = fingerprint.size + 1
+    fake.routes[source.md5Url].body = assert(json.encode(fingerprint))
+    local result, err, report = sync(client, { source })
+    t.reject("all catalog sources failed", result, err)
+    t.equal(hasEvent(report.diagnostics, "failed", "size mismatch"), true)
+    fingerprint.size, fingerprint.md5 = #body, string.rep("0", 32)
+    fake.routes[source.md5Url].body = assert(json.encode(fingerprint))
+    result, err, report = sync(client, { source })
+    t.reject("all catalog sources failed", result, err)
+    t.equal(hasEvent(report.diagnostics, "failed", "md5 mismatch"), true)
+    fingerprint.md5, fingerprint.generatedAt = fixture.fingerprint(body).md5, "2026-12-15T00:00:00Z"
+    fake.routes[source.md5Url].body = assert(json.encode(fingerprint))
+    result, err, report = sync(client, { source })
+    t.reject("all catalog sources failed", result, err)
+    t.equal(hasEvent(report.diagnostics, "failed", "snapshot metadata mismatch"), true)
+    t.equal(#fake.writes, 0)
+    fixture.assertSafe(t, fake)
+  end,
+
+  corruptedCacheAndChecksumFallback = function(t)
+    local fake = fixture.new()
+    local source = fixture.source("primary", 1, true)
+    local client = catalog.new(fake.adapter)
+    fixture.serve(fake, source, { fixture.app("demo") })
+    local path = catalog.cachePath(source.id)
+    fake.files[path] = "{bad json"
+    fake.adapter.checksum.md5 = function() error("fake native failure") end
+    local result = assert(sync(client, { source }))
+    t.equal(result.fromCache, false)
+    t.equal(hasEvent(result.diagnostics, "invalid"), true)
+    t.equal(#fake.requests, 2)
+    local saved = assert(json.decode(fake.files[path]))
+    saved.index = saved.index:gsub('"demo"', '"test"', 1)
+    fake.files[path] = assert(json.encode(saved))
+    fake.requests = {}
+    result = assert(sync(client, { source }))
+    t.equal(result.apps[1].id, "demo")
+    t.equal(result.fromCache, false)
+    t.equal(#fake.requests, 2)
+    t.equal(#fake.writes, 2)
+    fixture.assertSafe(t, fake)
+  end,
+
+  directFetchAndCacheWriteFailure = function(t)
+    local fake = fixture.new({ requestOnly = true })
+    local source = fixture.source("primary", 10)
+    local client = catalog.new(fake.adapter)
+    fixture.serve(fake, source, { fixture.app("demo") })
+    fake.failWrites = true
+    local result = assert(sync(client, { source }))
+    t.equal(#fake.requests, 1)
+    t.equal(fake.requests[1], source.url)
+    t.equal(result.apps[1].id, "demo")
+    t.equal(hasEvent(result.diagnostics, "write_error", "atomic cache write failed"), true)
+    t.equal(fake.files[catalog.cachePath(source.id)], nil)
+    fixture.assertSafe(t, fake)
+  end,
+
+  directFetchChecksAvailableResponseIntegrity = function(t)
+    local fake = fixture.new()
+    local source = fixture.source("primary", 10)
+    local client = catalog.new(fake.adapter)
+    local body = fixture.serve(fake, source, { fixture.app("demo") })
+    fake.routes[source.url] = { response = { status = 200, body = body, headers = { ["Content-Length"] = "3" } } }
+    local result, err, report = sync(client, { source })
+    t.reject("no usable cache", result, err)
+    t.equal(hasEvent(report.diagnostics, "failed", "response size mismatch"), true)
+
+    fake.routes[source.url].response = {
+      status = 200, body = body, headers = { ["Content-MD5"] = "AAAAAAAAAAAAAAAAAAAAAA==" },
+    }
+    result, err, report = sync(client, { source })
+    t.reject("no usable cache", result, err)
+    t.equal(hasEvent(report.diagnostics, "failed", "response md5 mismatch"), true)
+
+    fake.routes[source.url].response = { status = 200, body = "abc", headers = { ["Content-MD5"] = "kAFQmDzST7DWlj99KOF/cg==" } }
+    result, err, report = sync(client, { source })
+    t.reject("no usable cache", result, err)
+    t.equal(hasEvent(report.diagnostics, "failed", "JSON byte"), true)
+
+    fake.routes[source.url].response = {
+      status = 200, body = body, md5 = hash.md5(body),
+      headers = { ["Content-Encoding"] = "gzip", ["Content-Length"] = "3" },
+    }
+    result = assert(sync(client, { source }))
+    t.equal(result.apps[1].id, "demo")
+    t.equal(#fake.writes, 1)
+    fixture.assertSafe(t, fake)
+  end,
+
+  sourcePriorityAndFailureIsolation = function(t)
+    local fake = fixture.new()
+    local client = catalog.new(fake.adapter)
+    local high, low = fixture.source("high", 5), fixture.source("low", 30, true)
+    local bad, off = fixture.source("bad", 1), fixture.source("off", 2)
+    local parse, wrongType = fixture.source("parse", 3), fixture.source("wrong-type", 4)
+    local invalid = fixture.source("invalid", 0)
+    off.enabled = false
+    fake.routes[bad.url] = { status = 503, body = "upstream down" }
+    fake.routes[parse.url] = { body = "{" }
+    local wrong = fixture.app("demo")
+    wrong.type = "track"
+    fixture.serve(fake, wrongType, { wrong })
+    fixture.serve(fake, high, { fixture.app("demo", "1.0.1") })
+    fixture.serve(fake, low, { fixture.app("demo", "2.0.0"), fixture.app("second") })
+    local result = assert(sync(client, { low, off, parse, invalid, high, bad, wrongType }))
+    t.equal(#result.sources, 2)
+    t.equal(#result.apps, 2)
+    t.equal(result.apps[1].version, "1.0.1")
+    t.equal(result.apps[1]._sourceId, "high")
+    t.equal(result.apps[2]._sourceId, "low")
+    t.equal(table.concat(fake.requests, ","), table.concat({ bad.url, parse.url, wrongType.url, high.url, low.md5Url, low.url }, ","))
+    t.equal(hasEvent(result.diagnostics, "failed", "HTTP 503"), true)
+    t.equal(hasEvent(result.diagnostics, "failed", "JSON byte"), true)
+    t.equal(hasEvent(result.diagnostics, "failed", "lua_app"), true)
+    t.equal(hasEvent(result.diagnostics, "invalid"), true)
+    t.equal(hasEvent(result.diagnostics, "disabled"), true)
+    t.equal(#fake.writes, 2)
+    assert(fake.files[catalog.cachePath("high")] and fake.files[catalog.cachePath("low")])
+    fixture.assertSafe(t, fake)
+  end,
+
+  mergeFiltersInvalidAppsWithoutClaimingIds = function(t)
+    local badApp = fixture.app("demo")
+    badApp.type = "track"
+    local goodApp = fixture.app("demo")
+    local result = catalog.merge({
+      { sourceId = "high", apps = { json.null, badApp, { type = "lua_app" } } },
+      { sourceId = "low", apps = { goodApp } },
+    })
+    t.equal(#result, 1)
+    t.equal(result[1]._sourceId, "low")
+    t.equal(goodApp._sourceId, nil)
+  end,
+
+  staleOnlyWhenAllSourcesFail = function(t)
+    local fake = fixture.new()
+    local client = catalog.new(fake.adapter)
+    local high, low = fixture.source("high", 1, true), fixture.source("low", 2)
+    fixture.serve(fake, high, { fixture.app("first") })
+    fixture.serve(fake, low, { fixture.app("second") })
+    assert(sync(client, { high, low }))
+    fake.routes[high.md5Url] = { error = "timed out https://high.example/?token=secret" }
+    local partial = assert(sync(client, { high, low }))
+    t.equal(#partial.sources, 1)
+    t.equal(partial.stale, false)
+    t.equal(partial.apps[1].id, "second")
+    t.equal(hasEvent(partial.diagnostics, "failed", "network timeout"), true)
+    t.equal(assert(json.encode(partial.diagnostics)):find("secret", 1, true), nil)
+
+    fake.routes[low.url] = { status = 500, body = "secret" }
+    local stale = assert(sync(client, { high, low }))
+    t.equal(stale.stale, true)
+    t.equal(stale.fromCache, true)
+    t.equal(#stale.apps, 2)
+    t.equal(stale.bySource.high.stale, true)
+    t.equal(hasEvent(stale.diagnostics, "stale"), true)
+    fake.files = {}
+    t.reject("no usable cache", sync(client, { high, low }))
+    fixture.assertSafe(t, fake)
+  end,
+
+  changedSourceCannotReuseOldCache = function(t)
+    local fake = fixture.new()
+    local client = catalog.new(fake.adapter)
+    local source = fixture.source("primary", 1)
+    fixture.serve(fake, source, { fixture.app("first") })
+    assert(sync(client, { source }))
+    source.url = source.url .. "?different=1"
+    local result, err, report = sync(client, { source })
+    t.reject("no usable cache", result, err)
+    t.equal(hasEvent(report.diagnostics, "source_changed"), true)
+  end,
+
+  cacheOmitsConfiguredUrlTokens = function(t)
+    local fake = fixture.new()
+    local source = fixture.source("primary", 1)
+    local client = catalog.new(fake.adapter)
+    local indexData = fixture.index(source, { fixture.app("demo") })
+    source.url = source.url .. "?token=private-key"
+    source.md5Url = "https://primary.example/index-md5.json?token=private-md5-key"
+    local bytes = assert(json.encode(indexData))
+    fake.routes[source.url] = { body = bytes }
+    fake.routes[source.md5Url] = { body = assert(json.encode(fixture.fingerprint(bytes))) }
+    assert(sync(client, { source }))
+    local saved = assert(fake.files[catalog.cachePath(source.id)])
+    t.equal(saved:find("private-key", 1, true), nil)
+    t.equal(saved:find("private-md5-key", 1, true), nil)
+    t.equal(assert(json.decode(saved)).index, bytes)
+    fixture.assertSafe(t, fake)
+  end,
+
+  ignoresExpiredAndCancelledCallbacks = function(t)
+    local fake = fixture.new()
+    local client = catalog.new(fake.adapter)
+    local old, new = fixture.source("old", 1, true), fixture.source("new", 1)
+    fixture.serve(fake, old, { fixture.app("old-app") })
+    fixture.serve(fake, new, { fixture.app("new-app") })
+    fake.routes[old.url].delay = true
+    local oldCompletions = 0
+    client.sync({ old }, function() oldCompletions = oldCompletions + 1 end)
+    t.equal(#fake.pending, 1)
+    local latest = assert(sync(client, { new }))
+    t.equal(latest.apps[1].id, "new-app")
+    fake.release()
+    t.equal(oldCompletions, 0)
+    t.equal(#fake.writes, 1)
+    t.equal(fake.files[catalog.cachePath(old.id)], nil)
+
+    fake.routes[old.md5Url].delay = true
+    client.sync({ old }, function() oldCompletions = oldCompletions + 1 end)
+    local requests = #fake.requests
+    client.cancel()
+    fake.release()
+    t.equal(#fake.requests, requests)
+    t.equal(oldCompletions, 0)
+    fixture.assertSafe(t, fake)
+  end,
+}

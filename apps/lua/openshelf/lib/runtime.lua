@@ -64,6 +64,8 @@ function runtime.new(environment)
     end
     adapter.capabilities[group], adapter[group] = available, api
   end
+  -- Trusted injected transports can expose redirects as HTTP responses.
+  adapter.capabilities.web.redirectSafe = field(field(environment, "web"), "redirectSafe") == true
 
   local ini = field(field(environment, "ac"), "INIConfig")
   local hasIni = type(ini) == "function" or type(field(ini, "load")) == "function"

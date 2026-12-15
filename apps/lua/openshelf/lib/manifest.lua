@@ -1,5 +1,6 @@
 local json = require("lib/json")
 local path = require("lib/path")
+local schema = require("lib/schema")
 local semver = require("lib/semver")
 
 local manifest = {}
@@ -8,28 +9,9 @@ local appFields = {
   version = true, source = true, packaging = true, installTarget = true,
   sha256 = true, installedAt = true, files = true,
 }
-local monthLengths = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
-
-local function validDateTime(value)
-  if type(value) ~= "string" then return false end
-  local year, month, day, hour, minute, second, zone =
-    value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[Tt](%d%d):(%d%d):(%d%d)(.*)$")
-  if not year then return false end
-  year, month, day = tonumber(year), tonumber(month), tonumber(day)
-  local days = monthLengths[month]
-  if not days or year == 0 then return false end
-  if month == 2 and year % 4 == 0 and (year % 100 ~= 0 or year % 400 == 0) then days = 29 end
-  if day < 1 or day > days or tonumber(hour) > 23 or tonumber(minute) > 59 or tonumber(second) > 59 then
-    return false
-  end
-  zone = zone:match("^%.[0-9]+(.*)$") or zone
-  if zone == "Z" or zone == "z" then return true end
-  local offsetHour, offsetMinute = zone:match("^[+-](%d%d):(%d%d)$")
-  return offsetHour ~= nil and tonumber(offsetHour) <= 23 and tonumber(offsetMinute) <= 59
-end
 
 local function validId(id)
-  return type(id) == "string" and #id >= 2 and #id <= 64 and id:match("^[a-z0-9][a-z0-9_-]+$")
+  return schema.id(id, 64)
 end
 
 local function checkObject(value, fields, name)
@@ -80,10 +62,10 @@ local function inspectRecord(id, app, owners)
       return nil, name .. ".installTarget must be a safe relative installation directory"
     end
   end
-  if type(app.sha256) ~= "string" or #app.sha256 ~= 64 or app.sha256:find("[^a-f0-9]") then
+  if not schema.hex(app.sha256, 64) then
     return nil, name .. ".sha256 must be 64 lowercase hex digits"
   end
-  if not validDateTime(app.installedAt) then return nil, name .. ".installedAt must be RFC 3339 date-time" end
+  if not schema.dateTime(app.installedAt) then return nil, name .. ".installedAt must be RFC 3339 date-time" end
 
   local size = json.arrayLength(app.files)
   if not size or size == 0 then return nil, name .. ".files must be a non-empty array" end
@@ -109,11 +91,10 @@ end
 local function inspect(model)
   local ok, err = checkObject(model, manifestFields, "manifest")
   if not ok then return nil, err end
-  local version = semver.parse(model.schemaVersion)
-  if not version or version.major ~= "1" or version.prerelease or version.build then
+  if not schema.v1(model.schemaVersion) then
     return nil, "manifest.schemaVersion must be 1.x.y"
   end
-  if model.updatedAt ~= nil and not validDateTime(model.updatedAt) then
+  if model.updatedAt ~= nil and not schema.dateTime(model.updatedAt) then
     return nil, "manifest.updatedAt must be RFC 3339 date-time"
   end
   if json.kind(model.apps) ~= "object" then return nil, "manifest.apps must be an object" end
@@ -143,7 +124,7 @@ function manifest.upsert(model, id, record, updatedAt)
   local owners, err = inspect(model)
   if not owners then return nil, err end
   if not validId(id) then return nil, "invalid app id: " .. tostring(id) end
-  if updatedAt ~= nil and not validDateTime(updatedAt) then return nil, "updatedAt must be RFC 3339 date-time" end
+  if updatedAt ~= nil and not schema.dateTime(updatedAt) then return nil, "updatedAt must be RFC 3339 date-time" end
   local ok
   ok, err = checkObject(record, appFields, "apps." .. id)
   if not ok then return nil, err end
@@ -165,7 +146,7 @@ function manifest.remove(model, id, updatedAt)
   local ok, err = manifest.validate(model)
   if not ok then return nil, err end
   if not validId(id) then return nil, "invalid app id: " .. tostring(id) end
-  if updatedAt ~= nil and not validDateTime(updatedAt) then return nil, "updatedAt must be RFC 3339 date-time" end
+  if updatedAt ~= nil and not schema.dateTime(updatedAt) then return nil, "updatedAt must be RFC 3339 date-time" end
   if model.apps[id] then
     model.apps[id] = nil
     if updatedAt ~= nil then model.updatedAt = updatedAt end
