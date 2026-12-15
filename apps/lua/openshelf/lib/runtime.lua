@@ -1,0 +1,96 @@
+local hash = require("lib/hash")
+
+local runtime = { baseline = { version = "0.3.1", build = 4302 } }
+local functions = {
+  web = { "get", "request" },
+  io = { "scanZip", "loadFromZip", "save", "createFileDir", "dirExists", "scanDir" },
+  ac = { "uninstallApp", "restartApp", "noticeNewApp", "getPatchVersionCode", "checksumMD5", "checksumSHA256" },
+  ui = { "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled" },
+  storage = { "read", "writeAtomic" },
+  clock = { "now" },
+}
+
+local function index(value, key)
+  return value[key]
+end
+
+local function field(value, key)
+  local kind = type(value)
+  if kind == "table" or kind == "userdata" or kind == "cdata" then
+    local ok, result = pcall(index, value, key)
+    if ok then return result end
+  end
+  return nil
+end
+
+local function normalizeDigest(value, size)
+  if type(value) ~= "string" then return nil end
+  if #value == size * 2 and not value:find("[^0-9a-fA-F]") then return value:lower() end
+  if #value == size then
+    return (value:gsub(".", function(byte) return string.format("%02x", byte:byte()) end))
+  end
+  return nil
+end
+
+local function nativeDigest(fn, size, bytes)
+  local ok, value = pcall(fn, bytes)
+  if ok then return normalizeDigest(value, size) end
+  return nil
+end
+
+local function selectDigest(fn, size, expected, fallback)
+  -- Use a binary input to test digest encoding and confirm NUL bytes are preserved.
+  if not fn or nativeDigest(fn, size, "a\0b") ~= expected then return fallback, false end
+  return function(bytes)
+    if type(bytes) ~= "string" then return fallback(bytes) end
+    return nativeDigest(fn, size, bytes) or fallback(bytes)
+  end, true
+end
+
+local function callResult(label, ok, ...)
+  if ok then return ... end
+  return nil, label .. " failed: " .. tostring((...))
+end
+
+function runtime.new(environment)
+  local adapter = { capabilities = { checksum = {} }, checksum = {} }
+  for group, names in pairs(functions) do
+    local namespace = field(environment, group)
+    local available, api = {}, {}
+    for _, name in ipairs(names) do
+      local member = field(namespace, name)
+      available[name] = type(member) == "function"
+      if available[name] then api[name] = member end
+    end
+    adapter.capabilities[group], adapter[group] = available, api
+  end
+
+  local ini = field(field(environment, "ac"), "INIConfig")
+  local hasIni = type(ini) == "function" or type(field(ini, "load")) == "function"
+  adapter.capabilities.ac.INIConfig = hasIni
+  if hasIni then adapter.ac.INIConfig = ini end
+
+  function adapter.call(group, name, ...)
+    local label = tostring(group) .. "." .. tostring(name)
+    local fn = field(field(adapter, group), name)
+    if type(fn) ~= "function" then return nil, label .. " is unavailable" end
+    return callResult(label, pcall(fn, ...))
+  end
+
+  local build = adapter.call("ac", "getPatchVersionCode")
+  local status = "unknown"
+  if type(build) == "number" and build > 0 and build % 1 == 0 then
+    status = build >= runtime.baseline.build and "supported" or "below_baseline"
+  else
+    build = nil
+  end
+  adapter.csp = { build = build, status = status }
+
+  adapter.checksum.md5, adapter.capabilities.checksum.md5 = selectDigest(
+    adapter.ac.checksumMD5, 16, "70350f6027bce3713f6b76473084309b", hash.md5)
+  adapter.checksum.sha256, adapter.capabilities.checksum.sha256 = selectDigest(
+    adapter.ac.checksumSHA256, 32, "59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138", hash.sha256)
+  return adapter
+end
+
+return runtime

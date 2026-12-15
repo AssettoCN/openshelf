@@ -5,6 +5,8 @@
 local APP_VERSION = "1.0.0-alpha.1"
 local CONTRACT_VERSION = "1.0.0"
 local DEFAULT_REGISTRY_URL = "https://openshelf.acmods.cn/api/v1/index.json"
+local runtime = require("lib/runtime").new(_G)
+local ui = runtime.ui
 
 function script.windowMain(dt)
   ui.header("OpenShelf Companion")
