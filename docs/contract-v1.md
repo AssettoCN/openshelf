@@ -64,7 +64,7 @@ The seven schemas in `contracts/schemas/` and the two schemas in the v1.0.0 comp
 
 Top-level object with `$meta` and `apps[]`:
 
-- **`$meta`**: `schemaVersion` (`1.x.y`), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), optional `rulesVersion`, and optional `selfUpdate` (introduced in `1.1.0`).
+- **`$meta`**: `schemaVersion` (`1.x.y` with ASCII digits, no leading zeroes in `x` or `y`, and no extra characters), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), optional `rulesVersion`, and optional `selfUpdate` (introduced in `1.1.0`).
 - **`$meta.selfUpdate`** *(optional, `additionalProperties: false`)* describes a companion upgrade with locking and rollback support. If present, `$meta.schemaVersion` MUST be at least `1.1.0` within v1. A `1.0.x` catalog MUST omit this field.
   - `enabled` *(boolean, required)*: Feature gate / kill-switch controlling whether clients may offer or perform a self-update from this descriptor.
   - `version` *(SemVer 2.0.0, required)*: Target companion version.
@@ -86,7 +86,10 @@ The strict 1.0.x schema sets `additionalProperties: false` on `$meta`. An unknow
 
 Each app entry may independently include either or both of these fields starting with `1.1.0` within v1.
 
-- `icon_url` is the HTTPS URL of the app's catalog icon. It uses `packaging.schema.json#/$defs/httpsUrl`. The URL must specify a host and be free of embedded credentials and whitespace. Third-party catalogs may use any host that satisfies the URL constraints.
+- `icon_url` is the HTTPS URL of the app's catalog icon. It uses `packaging.schema.json#/$defs/httpsUrl` and follows the companion's URL restrictions.
+  - Use lowercase `https://` and a DNS-style hostname of at most 253 characters with at least two dot-separated labels. Each label is 1–63 ASCII letters, digits, or hyphens and starts and ends with a letter or digit. Explicit ports, embedded credentials, trailing dots, and bracketed IPv6 addresses are forbidden.
+  - The optional path and query may contain ASCII letters, digits, `-._~`, `:/?@!$&'()*+,;=`, and percent escapes of the form `%HH` with two hexadecimal digits. Whitespace, raw non-ASCII characters, and fragments are forbidden.
+  - The validator rejects any case-insensitive occurrence of `api.github.com` anywhere in the URL, including within a longer hostname, the path, or the query. The `openshelf-icon-url` format checks the original URL and the results of up to four percent-decoding passes and rejects URLs that still contain `%HH` escapes after the fourth pass.
 - `icon_sha256` is the SHA-256 digest of the icon bytes as exactly 64 lowercase hexadecimal characters. The companion uses it to invalidate its icon cache when the image changes.
 
 Producers MUST omit both fields in `1.0.x` catalogs and while serving strict 1.0.x validators. Either field causes those validators to reject the entire catalog.
