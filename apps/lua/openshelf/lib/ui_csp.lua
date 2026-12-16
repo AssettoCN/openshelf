@@ -24,10 +24,12 @@ function backend.new(ui, vec2, rgbm)
   local canSetVars = has(ui, "pushStyleVar", "popStyleVar")
   local canSetFont = has(ui, "pushFont", "popFont")
   local canDraw = vec2 and rgbm and has(ui, "getCursor", "drawRectFilled", "dummy")
+  local canDrawImages = canDraw and has(ui, "drawImage", "isImageReady")
   local canDrawCards = canDraw and has(ui, "availableSpaceX", "beginGroup", "endGroup", "drawRect",
     "getCursorX", "setCursorX", "offsetCursorY", "itemRectMax")
   local previousCards, currentCards = {}, {}
-  local dialogKey, rightEdge
+  local dialogKey, rightEdge, imageLoadingConfigured
+  local imageRevisions, missingImages = {}, {}
   if rgbm then
     for name, rgb in pairs(palette) do
       colors[name] = rgbm(rgb[1] / 255, rgb[2] / 255, rgb[3] / 255, 1)
@@ -139,7 +141,45 @@ function backend.new(ui, vec2, rgbm)
     view.text(subtitle, "muted")
   end
 
-  function view.title(title, icon)
+  function view.iconVisible()
+    if not canDrawImages or width() < 30 then return false end
+    if not ui.rectVisible then return true end
+    local cursor = ui.getCursor()
+    return ui.rectVisible(cursor, vec2(cursor.x + 30, cursor.y + 30))
+  end
+
+  local function drawIcon(filename, revision, top, bottom)
+    if not canDrawImages or type(filename) ~= "string" or filename:find("://", 1, true) then return false end
+    if not imageLoadingConfigured then
+      imageLoadingConfigured = true
+      if ui.setAsynchronousImagesLoading then pcall(ui.setAsynchronousImagesLoading, true) end
+    end
+    if revision and imageRevisions[filename] ~= revision then
+      if imageRevisions[filename] and ui.unloadImage then pcall(ui.unloadImage, filename) end
+      imageRevisions[filename] = revision
+      missingImages[filename] = nil
+    end
+    if missingImages[filename] then return false end
+    local ok, ready = pcall(ui.isImageReady, filename)
+    if not ok then
+      missingImages[filename] = true
+      return false
+    end
+    if ready ~= true then
+      if ui.imageState then
+        local read, state = pcall(ui.imageState, filename)
+        if read and state == "missing" then missingImages[filename] = true end
+      end
+      return false
+    end
+    local fit = ui.ImageFit and ui.ImageFit.Fit
+    local drawn, result = pcall(ui.drawImage, filename, top, bottom, nil, nil, nil, fit)
+    if drawn and result ~= false then return true end
+    missingImages[filename] = true
+    return false
+  end
+
+  function view.title(title, icon, image, revision)
     if icon and canDraw and has(ui, "drawRect", "drawLine", "drawCircle") then
       local cursor = ui.getCursor()
       local function point(x, y) return vec2(cursor.x + x, cursor.y + y) end
@@ -147,16 +187,20 @@ function backend.new(ui, vec2, rgbm)
       if width() >= 30 then
         ui.drawRectFilled(cursor, point(30, 30), colors.well, 5)
         ui.drawRect(cursor, point(30, 30), colors.rule, 5)
-        if icon == "radar" then
-          ui.drawCircle(point(15, 15), 9, colors.muted, 24)
-          ui.drawCircle(point(15, 15), 5, colors.muted, 20)
-          line(15, 15, 21, 9)
-        elseif icon == "flashlight" then
-          ui.drawRect(point(12, 14), point(18, 24), colors.ink, 1)
-          line(10, 14, 13, 10)
-          line(20, 14, 17, 10)
-          line(10, 14, 20, 14)
-          line(15, 9, 15, 6)
+        if not drawIcon(image, revision, point(2, 2), point(28, 28)) then
+          if icon == "radar" then
+            ui.drawCircle(point(15, 15), 9, colors.muted, 24)
+            ui.drawCircle(point(15, 15), 5, colors.muted, 20)
+            line(15, 15, 21, 9)
+          elseif icon == "flashlight" then
+            ui.drawRect(point(12, 14), point(18, 24), colors.ink, 1)
+            line(10, 14, 13, 10)
+            line(20, 14, 17, 10)
+            line(10, 14, 20, 14)
+            line(15, 9, 15, 6)
+          else
+            ui.drawRect(point(10, 10), point(20, 20), colors.muted, 2)
+          end
         end
         ui.dummy(vec2(30, 30))
         if ui.sameLine and width() >= 135 then ui.sameLine() end

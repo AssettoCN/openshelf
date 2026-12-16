@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = Path("apps/lua/openshelf")
 APP_PREFIX = APP.as_posix()
 INVENTORY = "companion-files.txt"
-REQUIRED = {"LICENSE", "README.md", INVENTORY, "defaults.json", "icon.png", "manifest.ini", "openshelf.lua"}
+REQUIRED = {
+    "LICENSE", "README.md", INVENTORY, "defaults.json", "icon.png", "manifest.ini", "openshelf.lua",
+    "lib/icons.lua",
+}
 LIB_NAME = re.compile(r"[a-z_][a-z0-9_]*\.lua")
 ENTRY_NAME = re.compile(
     re.escape(APP_PREFIX) + r"/(?:lib/[a-z_][a-z0-9_]*\.lua|[A-Za-z0-9][A-Za-z0-9_.-]*)"

@@ -10,6 +10,7 @@ apps/lua/openshelf/lib/csp_adapter.lua
 apps/lua/openshelf/lib/download.lua
 apps/lua/openshelf/lib/engine.lua
 apps/lua/openshelf/lib/hash.lua
+apps/lua/openshelf/lib/icons.lua
 apps/lua/openshelf/lib/index.lua
 apps/lua/openshelf/lib/install_plan.lua
 apps/lua/openshelf/lib/json.lua

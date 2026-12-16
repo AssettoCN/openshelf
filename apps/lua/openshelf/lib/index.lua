@@ -13,10 +13,21 @@ local updateFields = { enabled = true, version = true, download_url = true, whol
   size = true, min_version = true, published_at = true }
 local appFields = { id = true, name = true, summary = true, author = true, version = true, type = true,
   install_target = true, packaging = true, repo = true, tag = true, commit = true, download_url = true,
-  whole_sha256 = true, size = true, license = true, homepage = true, tags = true, security = true }
+  whole_sha256 = true, size = true, license = true, homepage = true, tags = true, security = true,
+  icon_url = true, icon_sha256 = true }
 local securityFields = { status = true, rules_version = true, reviewed_at = true, findings = true }
 local securityStatuses = { pass = true, warn = true, deny = true }
 local severities = { DENY = true, WARN = true }
+
+-- Accept future optional catalog fields without exposing them to consumers.
+local function knownObject(value, fields)
+  if json.kind(value) ~= "object" then return nil end
+  local known = json.object()
+  for key, member in pairs(value) do
+    if fields[key] then known[key] = member end
+  end
+  return known
+end
 
 local function validStrings(values, limit, validator)
   local size = json.arrayLength(values)
@@ -85,6 +96,8 @@ function index.validateApp(app)
   if app.summary ~= nil and not schema.text(app.summary, 0, 300) then return nil, "invalid summary" end
   if app.author ~= nil and not schema.text(app.author, 1, 100) then return nil, "invalid author" end
   if app.homepage ~= nil and not registry.host(app.homepage) then return nil, "invalid homepage" end
+  if app.icon_url ~= nil and not registry.host(app.icon_url) then return nil, "invalid icon_url" end
+  if app.icon_sha256 ~= nil and not schema.hex(app.icon_sha256, 64) then return nil, "invalid icon_sha256" end
   if app.tags ~= nil and not validStrings(app.tags, 10, tag) then return nil, "invalid tags" end
   if not validLicense(app.license) then return nil, "invalid license" end
   if not schema.integer(app.size, 1) then return nil, "invalid size" end
@@ -136,9 +149,9 @@ function index.decode(bytes)
   local ok
   ok, err = schema.object(data, indexFields)
   if not ok then return nil, "index: " .. err end
-  local meta = data["$meta"]
-  ok, err = schema.object(meta, metaFields)
-  if not ok then return nil, "$meta: " .. err end
+  local meta = knownObject(data["$meta"], metaFields)
+  if not meta then return nil, "$meta: expected an object" end
+  data["$meta"] = meta
   local version = schema.v1(meta.schemaVersion)
   if not version then return nil, "invalid index schemaVersion" end
   if meta.phase ~= 1 then return nil, "index must use phase 1" end
@@ -151,11 +164,17 @@ function index.decode(bytes)
   if json.kind(data.apps) ~= "array" then return nil, "index apps must be an array" end
   if meta.count ~= #data.apps then return nil, "index count does not match apps" end
   local seen = {}
-  for i, app in ipairs(data.apps) do
+  for i, raw in ipairs(data.apps) do
+    local app = knownObject(raw, appFields)
+    if not app then return nil, "apps[" .. i .. "]: expected an object" end
+    if version.minor == "0" and (app.icon_url ~= nil or app.icon_sha256 ~= nil) then
+      return nil, "apps[" .. i .. "]: icon fields require index schemaVersion 1.1.0 or newer"
+    end
     ok, err = index.validateApp(app)
     if not ok then return nil, "apps[" .. i .. "]: " .. err end
     if seen[app.id] then return nil, "duplicate app id" end
     seen[app.id] = true
+    data.apps[i] = app
   end
   return data
 end

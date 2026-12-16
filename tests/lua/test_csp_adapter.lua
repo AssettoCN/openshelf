@@ -62,6 +62,9 @@ return {
     assert(calls[1].from:find("apps/lua/openshelf/cache/.openshelf-", 1, true) == 1)
     assert(fs.dirExists("apps/lua/openshelf/cache"))
     t.equal(fs.scanDir("apps/lua/openshelf/cache")[1].name, "local.json")
+    fake.put("apps/lua/example/icon.png", "image")
+    t.equal(fs.imagePath("apps/lua/example/icon.png"), "C:/AC/apps/lua/example/icon.png")
+    t.reject("regular image file", fs.imagePath("apps/lua/example/missing.png"))
     assert(fs.createExclusive("apps/.openshelf-work/lock", "owner"))
     t.equal(calls[2].replace, false)
     t.reject("already exists", fs.createExclusive("apps/.openshelf-work/lock", "other"))
@@ -110,6 +113,7 @@ return {
     local adapter = assert(csp.new(env))
     t.reject("reparse point", adapter.fs.writeAtomic("apps/lua/other/link/settings.ini", "would escape"))
     t.reject("reparse point", adapter.fs.delete("apps/lua/other/link/settings.ini"))
+    t.reject("reparse point", adapter.fs.imagePath("apps/lua/other/link/icon.png"))
     t.equal(fake.bytes("apps/lua/other/link/settings.ini"), "original data")
     env.io.scanZip, env.io.loadFromZip, env.io.save, env.io.createFileDir, env.io.deleteFile = nil, nil, nil, nil, nil
     adapter = assert(csp.new(env))

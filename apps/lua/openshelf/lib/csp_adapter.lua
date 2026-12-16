@@ -99,6 +99,13 @@ function csp.new(environment, options)
     return bytes
   end
 
+  function fs.imagePath(relative)
+    local filename, kind = resolve(relative)
+    if not filename then return nil, kind end
+    if kind == "file" then return filename end
+    return nil, "expected a regular image file"
+  end
+
   function fs.dirExists(relative)
     local filename, kind = resolve(relative)
     if not filename then return nil, kind end

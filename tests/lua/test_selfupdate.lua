@@ -107,6 +107,7 @@ return {
     local cases = {
       { "defaults.json", nil, "missing defaults.json" },
       { "lib/engine.lua", nil, "missing " .. root .. "lib/engine.lua" },
+      { "lib/icons.lua", nil, "missing " .. root .. "lib/icons.lua" },
       { "lib/ui.lua", "  \n", "empty file" },
       { "icon.png", nil, "missing icon.png" },
       { "defaults.json", "{}", "invalid defaults.json" },

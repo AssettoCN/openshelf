@@ -15,6 +15,7 @@ The default window is 340 × 680 and uses its packaged icon and native CSP contr
 - `lib/registry.lua` validates sources and authorizes exact HTTPS hostnames.
 - `lib/index.lua` and `lib/schema.lua` validate catalog metadata, app entries, and shared contract fields.
 - `lib/catalog.lua` synchronizes sources and caches verified catalog snapshots.
+- `lib/icons.lua` resolves installed and shelf icons through the injected filesystem and transport.
 - `lib/net.lua` and `lib/mirrors.lua` handle injected HTTP GET, mirror selection, and cooldowns.
 - `lib/csp_adapter.lua` adapts public CSP file, ZIP, Web, and app lifecycle APIs.
 - `lib/download.lua` and `lib/archive.lua` verify downloads and stage safe archive contents.
@@ -73,6 +74,9 @@ list in `result.bySource`. The lowest priority number wins duplicate IDs, and st
 snapshots are used when every enabled source fails. `client.cancel()` and a new
 `client.sync(...)` both discard older callbacks.
 
+The Lua reader skips unknown optional keys in v1 catalog metadata and app entries.
+It validates recognized keys and discards wire values for the internal `_sourceId`.
+
 Source archives must pin the declared GitHub repository and exact tag or 40-character
 commit. Accepted forms are GitHub `/archive/refs/tags/<tag>.zip` and
 `/archive/<commit>.zip`, or the matching codeload `/zip/refs/tags/<tag>` and
@@ -81,6 +85,31 @@ commit. Accepted forms are GitHub `/archive/refs/tags/<tag>.zip` and
 Each `cache/<source-id>-index.json` record is written via `writeAtomic` and holds the
 original index text, fingerprint, size, a hash of the source endpoints, and snapshot metadata together.
 An unchanged verified MD5 descriptor avoids the index request.
+
+### Plugin icons
+
+For an installed plugin, both tabs use `<installed target>/icon.png` from the local
+manifest. A missing or unreadable icon uses the geometric fallback without a request.
+Uninstalled shelf entries can provide optional `icon_url` and `icon_sha256` in v1.1.0
+or later within v1. A digest can be supplied alone, and a URL is required to fetch an icon.
+Shelf downloads accept PNG images up to 1 MiB and 1024 pixels per side. CSP draws the
+local filename in the existing icon slot and shows the geometric fallback if the texture
+is unavailable.
+
+`icons.new(adapter, diagnose)` exposes `installedIcon(target, revision)` and
+`catalogIcon(source, url, sha256)`. They return a verified local image filename
+when available and a status. Shelf lookups start when the entry is drawn and allow at
+most two concurrent GETs, with one in flight per URL. Paths are scoped through the
+filesystem adapter. The persistent cache lives under `cache/icons/` inside the
+companion. SHA-256 entries use `<digest>.png` and are checked on read and download.
+Without a digest, `url-<sha256 of URL>.png` stays valid for the same URL until the
+cache file is cleared. Failed lookups use the default icon for the session. Updating
+the supplied digest selects a new cache entry.
+
+Shelf icon requests use the source's exact HTTPS allowlist and the strict transport
+below. In CSP 4302's built-in transport, cache misses use the geometric fallback
+while redirect handling remains pending. Diagnostics show the failure category and
+may include the approved hostname. [CSP UI SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_ui.lua)
 
 Use `mirrors.candidates(source, appOrUrl, list)` to inspect ordered candidates.
 `mirrors.new(adapter, options).fetchWithMirrors(source, appOrUrl, list, callback, request)`

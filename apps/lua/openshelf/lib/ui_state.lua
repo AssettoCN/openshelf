@@ -105,6 +105,10 @@ function model.newActions(state, hooks)
     return state.installed and state.installed[id]
   end
 
+  function actions.appIcon(id, item)
+    if hooks.appIcon then return hooks.appIcon(id, item) end
+  end
+
   function actions.setTab(tab)
     if tab == "discover" or tab == "installed" then state.tab = tab end
   end

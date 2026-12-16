@@ -43,6 +43,12 @@ local statuses = {
   invalid = "已跳过无效配置或缓存。",
   disallowed = "网址未通过白名单检查。",
   write_error = "目录缓存保存失败。",
+  icon_local = "无法读取本地图标，已使用默认图标。",
+  icon_disallowed = "图标地址未通过白名单检查。",
+  icon_network = "当前传输未能读取货架图标。",
+  icon_hash = "图标校验失败，已使用默认图标。",
+  icon_format = "货架图标格式无效或过大。",
+  icon_cache = "无法读取或保存图标缓存。",
 }
 
 function feedback.reason(err, default)

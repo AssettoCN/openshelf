@@ -2,6 +2,8 @@ local catalog = require("lib/catalog")
 local engine = require("lib/engine")
 local feedback = require("lib/ui_feedback")
 local hash = require("lib/hash")
+local icons = require("lib/icons")
+local plan = require("lib/install_plan")
 local registry = require("lib/registry")
 local selfupdate = require("lib/selfupdate")
 local ui = require("lib/ui")
@@ -9,7 +11,7 @@ local ui = require("lib/ui")
 local controller = {}
 local companionId = "openshelf"
 local appDir = "apps/lua/openshelf"
-local icons = { ["csp-radar"] = "radar", ["csp-flashlight"] = "flashlight" }
+local defaultIcons = { ["csp-radar"] = "radar", ["csp-flashlight"] = "flashlight" }
 local successLabels = { installed = "插件已安装。", updated = "插件已更新。",
   uninstalled = "插件已卸载。", self_updated = "伴侣已更新。" }
 
@@ -45,12 +47,32 @@ function controller.new(adapter, options)
   local inventory, engineClient, catalogClient, latest
   local started, sequence = false, 0
   local sources, mirrorSettings = {}, {}
-  local byId = {}
+  local byId, iconOffers = {}, {}
 
   local function note(message)
     if not message or state.diagnostics[1] == message then return end
     table.insert(state.diagnostics, 1, message)
     if #state.diagnostics > 20 then table.remove(state.diagnostics) end
+  end
+
+  local iconClient = icons.new(adapter or {}, function(event) note(feedback.event(event)) end)
+
+  function hooks.appIcon(id, item)
+    if not state.installed then return end
+    local installed = state.installed[id]
+    if installed then
+      local filename, status = iconClient.installedIcon(installed.target, installed.iconRevision)
+      installed.iconStatus = status
+      return filename, installed.iconRevision
+    end
+    local offer = iconOffers[id]
+    if item and offer and state.catalogStatus == "ready" then
+      local status = item.iconStatus
+      if status ~= "fallback" and status ~= "download" and status ~= "cache" then
+        item.iconPath, item.iconStatus = iconClient.catalogIcon(offer.source, offer.url, offer.sha256)
+      end
+      return item.iconPath
+    end
   end
 
   local function publishEvents(details)
@@ -66,7 +88,10 @@ function controller.new(adapter, options)
     local installed = snapshot.installed and {}
     for id, record in pairs(snapshot.installed or {}) do
       if id ~= companionId and (not engineClient or not engineClient.isProtected(record)) then
-        installed[id] = { version = record.version, name = byId[id] and byId[id].name or record.name or id }
+        installed[id] = { version = record.version, name = byId[id] and byId[id].name or record.name or id,
+          target = plan.target(id, record), iconRevision = table.concat({
+            record.version, record.sha256 or "", record.installedAt or "",
+          }, "/") }
       end
     end
     state.installed, state.installedError = installed, snapshot.error ~= nil
@@ -121,11 +146,11 @@ function controller.new(adapter, options)
       publishEvents(result or report)
       if not result then
         state.connection, state.catalogStatus = "offline", "error"
-        latest, state.items, byId = nil, {}, {}
+        latest, state.items, byId, iconOffers = nil, {}, {}, {}
         if engineClient then engineClient.setCatalog(nil) end
         note(feedback.reason(failure, "暂时无法同步货架，请稍后重试。"))
       else
-        latest, state.items, byId = result, {}, {}
+        latest, state.items, byId, iconOffers = result, {}, {}, {}
         state.connection, state.catalogStatus, state.catalogStale = result.stale and "offline" or "online", "ready", result.stale
         local primary = result.sources[1]
         state.source = publicSource(primary and primary.source or defaults.defaultRegistry)
@@ -136,9 +161,13 @@ function controller.new(adapter, options)
         for _, raw in ipairs(result.apps) do
           if raw.id ~= companionId and (not engineClient or not engineClient.isProtected(raw)) then
             local item = { id = raw.id, name = raw.name, version = raw.version,
-              summary = raw.summary, tags = raw.tags or {}, icon = icons[raw.id],
+              summary = raw.summary, tags = raw.tags or {}, icon = defaultIcons[raw.id],
               blocked = raw.security and raw.security.status == "deny" or false }
             state.items[#state.items + 1], byId[raw.id] = item, item
+            local route = result.bySource[raw._sourceId]
+            if raw.icon_url and route and route.source then
+              iconOffers[raw.id] = { source = route.source, url = raw.icon_url, sha256 = raw.icon_sha256 }
+            end
           end
         end
       end

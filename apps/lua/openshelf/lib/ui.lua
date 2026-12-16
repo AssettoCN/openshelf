@@ -36,7 +36,9 @@ local function drawApp(view, state, actions, id, item, detailed)
   local transfer = state.progress[id]
   local available = actions.available
   view.card((detailed and "discover/" or "installed/") .. id, update or transfer, function()
-    view.title(appName(record, item), (item and item.icon) or icons[id])
+    local image, revision
+    if not view.iconVisible or view.iconVisible() then image, revision = actions.appIcon(id, item) end
+    view.title(appName(record, item), (item and item.icon) or icons[id] or "default", image, revision)
     if transfer then
       view.badges({ transfer.label or (record and "更新中" or "安装中") }, "warning")
     elseif update then

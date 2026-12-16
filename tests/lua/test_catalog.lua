@@ -30,6 +30,60 @@ return {
     t.reject("count", index.decode('{"$meta":{"schemaVersion":"1.0.0","source":"https://a.example","generatedAt":"2026-01-01T00:00:00Z","phase":1,"count":1},"apps":[]}'))
   end,
 
+  versionGatesIndependentIconFields = function(t)
+    local source = fixture.source("primary", 1)
+    local app = fixture.app("example")
+    local function decode(version)
+      local data = fixture.index(source, { app })
+      data["$meta"].schemaVersion = version
+      return index.decode(assert(json.encode(data)))
+    end
+    local url = "https://github.com/example/icon.png"
+    local digest = string.rep("a", 64)
+    for _, fields in ipairs({ {}, { url }, { nil, digest }, { url, digest } }) do
+      app.icon_url, app.icon_sha256 = fields[1], fields[2]
+      local parsed = assert(decode("1.1.0")).apps[1]
+      t.equal(parsed.icon_url, fields[1])
+      t.equal(parsed.icon_sha256, fields[2])
+      for _, version in ipairs({ "1.0.0", "1.0.9" }) do
+        if fields[1] or fields[2] then t.reject("icon fields require", decode(version))
+        else assert(decode(version)) end
+      end
+    end
+    app.icon_url = "http://github.com/example/icon.png"
+    t.reject("invalid icon_url", decode("1.1.0"))
+    app.icon_url, app.icon_sha256 = url, string.rep("A", 64)
+    t.reject("invalid icon_sha256", decode("1.1.0"))
+    app.icon_sha256 = "abcd"
+    t.reject("invalid icon_sha256", decode("1.1.0"))
+  end,
+
+  unknownMetaAndAppFieldsAreIgnoredInCatalogAndCache = function(t)
+    local source, fake = fixture.source("primary", 1, true), fixture.new()
+    local client = catalog.new(fake.adapter)
+    local raw = fixture.app("example")
+    raw.optionalFutureField, raw._sourceId = { enabled = true }, "pretend-source"
+    for _, version in ipairs({ "1.0.9", "1.1.0", "1.21.0" }) do
+      local payload = fixture.index(source, { raw })
+      payload["$meta"].schemaVersion, payload["$meta"].optionalFutureField = version, true
+      local body = assert(json.encode(payload))
+      local fingerprint = fixture.fingerprint(body)
+      fingerprint.schemaVersion = version
+      fake.routes[source.url] = { body = body }
+      fake.routes[source.md5Url] = { body = assert(json.encode(fingerprint)) }
+      local result = assert(sync(client, { source }))
+      t.equal(result.apps[1].id, raw.id)
+      t.equal(result.apps[1]._sourceId, source.id)
+      t.equal(result.apps[1].optionalFutureField, nil)
+      local normalized = result.bySource[source.id].index
+      t.equal(normalized["$meta"].optionalFutureField, nil)
+      t.equal(normalized.apps[1]._sourceId, nil)
+      t.equal(assert(sync(client, { source })).fromCache, true)
+    end
+    raw.license = nil
+    t.reject("invalid license", index.decode(assert(json.encode(fixture.index(source, { raw })))))
+  end,
+
   sourceArchiveMustPinDeclaredRepoAndRef = function(t)
     local app = fixture.app("demo")
     app.packaging, app.tag = "source_zip", "v1.0.0"
