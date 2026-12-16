@@ -17,7 +17,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote_to_bytes, urlparse
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
@@ -39,7 +39,12 @@ SEMVER_RE = re.compile(
     r"(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
     r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"
 )
-SELF_UPDATE_SCHEMA_VERSION_RE = re.compile(r"1\.[1-9]\d*\.(0|[1-9]\d*)")
+INDEX_SCHEMA_VERSION_RE = re.compile(r"1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+ICON_URL_RE = re.compile(
+    r"https://(?P<host>[^/?]{1,253})(?:[/?](?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?"
+)
+DNS_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+PERCENT_ESCAPE_RE = re.compile(rb"%[0-9A-Fa-f]{2}")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 MD5_RE = re.compile(r"^[a-f0-9]{32}$")
 RFC3339_RE = re.compile(
@@ -47,6 +52,32 @@ RFC3339_RE = re.compile(
 )
 
 SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules"})
+
+
+def _icon_url_error(url: object) -> str | None:
+    if not isinstance(url, str):
+        return "expected an HTTPS URL"
+    match = ICON_URL_RE.fullmatch(url)
+    if not match:
+        return "expected an HTTPS URL with valid characters and percent escapes"
+    labels = match["host"].split(".")
+    if len(labels) < 2 or any(not DNS_LABEL_RE.fullmatch(label) for label in labels):
+        return "expected a dotted DNS hostname without a port or credentials"
+
+    # Match the companion's registry.host policy for encoded forwarding URLs.
+    encoded = url.encode("ascii")
+    for _ in range(4):
+        if b"api.github.com" in encoded.lower():
+            break
+        decoded = unquote_to_bytes(encoded)
+        if decoded == encoded:
+            return None
+        encoded = decoded
+    if b"api.github.com" in encoded.lower():
+        return "disallowed hostname api.github.com in URL"
+    if PERCENT_ESCAPE_RE.search(encoded):
+        return "URL remains percent-encoded after four decoding passes"
+    return None
 
 
 def build_format_checker() -> FormatChecker:
@@ -69,6 +100,10 @@ def build_format_checker() -> FormatChecker:
             return True
         parsed = urlparse(value)
         return bool(parsed.scheme and parsed.netloc)
+
+    @checker.checks("openshelf-icon-url")
+    def _check_icon_url(value: object) -> bool:
+        return not isinstance(value, str) or _icon_url_error(value) is None
 
     return checker
 
@@ -146,19 +181,22 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
     errors: list[str] = []
     meta = index_data.get("$meta", {})
     apps = index_data.get("apps", [])
+    schema_version = meta.get("schemaVersion")
+    version_match = (
+        INDEX_SCHEMA_VERSION_RE.fullmatch(schema_version) if isinstance(schema_version, str) else None
+    )
+    if not version_match:
+        errors.append(f"$meta.schemaVersion: expected a canonical v1 version (got {schema_version!r})")
+    supports_v1_1_fields = version_match is not None and version_match[1] != "0"
 
     if "source" in meta and isinstance(meta["source"], str):
         errors.extend(_check_https_url(meta["source"], "$meta.source"))
 
-    if "selfUpdate" in meta:
-        schema_version = meta.get("schemaVersion")
-        if not isinstance(schema_version, str) or not SELF_UPDATE_SCHEMA_VERSION_RE.fullmatch(
-            schema_version
-        ):
-            errors.append(
-                "$meta.selfUpdate requires $meta.schemaVersion >= 1.1.0 and < 2.0.0 "
-                f"(got {schema_version!r})"
-            )
+    if "selfUpdate" in meta and not supports_v1_1_fields:
+        errors.append(
+            "$meta.selfUpdate requires $meta.schemaVersion >= 1.1.0 and < 2.0.0 "
+            f"(got {schema_version!r})"
+        )
 
     self_update = meta.get("selfUpdate")
     if isinstance(self_update, dict):
@@ -220,6 +258,13 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
 
         if "homepage" in app and isinstance(app["homepage"], str):
             errors.extend(_check_https_url(app["homepage"], f"{prefix}.homepage"))
+
+        if not supports_v1_1_fields and ("icon_url" in app or "icon_sha256" in app):
+            errors.append(f"{prefix}: icon fields require $meta.schemaVersion >= 1.1.0 within v1")
+        if "icon_url" in app:
+            icon_error = _icon_url_error(app["icon_url"])
+            if icon_error:
+                errors.append(f"{prefix}.icon_url: {icon_error}")
 
         security = app.get("security", {})
         rules_ver = security.get("rules_version", "")

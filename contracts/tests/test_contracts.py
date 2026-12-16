@@ -313,6 +313,145 @@ def test_index_compatibility_with_strict_1_0_schema(schema_bundle):
     assert validate.validate_index_semantics(payload) == []
 
 
+@pytest.fixture
+def index_without_self_update():
+    payload = validate.load_json(CONTRACTS_DIR / "examples" / "index.json")
+    del payload["$meta"]["selfUpdate"]
+    return payload
+
+
+VALID_ICON_URL = "https://icons.example.com/assets/icon@2x.png?size=256"
+VALID_ICON_SHA256 = "a1" * 32
+
+
+@pytest.mark.parametrize("schema_version", ["1.1.0", "1.2.0"])
+@pytest.mark.parametrize(
+    "icon_fields",
+    [
+        {},
+        {"icon_url": VALID_ICON_URL},
+        {"icon_sha256": VALID_ICON_SHA256},
+        {"icon_url": VALID_ICON_URL, "icon_sha256": VALID_ICON_SHA256},
+    ],
+)
+def test_index_accepts_optional_icons_from_1_1_0(
+    schema_bundle, index_without_self_update, schema_version, icon_fields
+):
+    payload = index_without_self_update
+    payload["$meta"]["schemaVersion"] = schema_version
+    payload["apps"][1].update(icon_fields)
+
+    assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(payload) == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://ICONS.Example.com",
+        "https://icons.example.com?icon=name%20with%20space.png",
+        "https://icons.example.com/icons%2Fexample.png?label=%25252541",
+        "https://" + ".".join("a" * length for length in (63, 63, 63, 61)) + "/icon.png",
+    ],
+)
+def test_index_accepts_companion_icon_urls(schema_bundle, index_without_self_update, url):
+    payload = index_without_self_update
+    payload["apps"][1]["icon_url"] = url
+
+    assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(payload) == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://icons.example.com/icon.png",
+        "https://user:password@icons.example.com/icon.png",
+        "https://user@icons.example.com/icon.png",
+        "https://icons.example.com/an icon.png",
+        "https://icons.example.com/icon.png\n",
+        "https://:443/icon.png",
+        VALID_ICON_URL.replace("icons.example.com", "icons.example.com:8443"),
+        "https://icons.example.com:443/icon.png",
+        "https://icons.example.com:abc/icon.png",
+        "https://icons.example.com/bad%ZZ.png",
+        "https://icons.example.com/icon.png#preview",
+        "https://icons.example.com\\icon.png",
+        "https://localhost/icon.png",
+        "https://[2001:db8::1]/icon.png",
+        "https://icons_example.com/icon.png",
+        "https://icons..example.com/icon.png",
+        "https://icons.example.com./icon.png",
+        "https://icons.-example.com/icon.png",
+        "https://icons.example-.com/icon.png",
+        "https://图标.example.com/icon.png",
+        "https://" + "a" * 64 + ".example.com/icon.png",
+        "https://" + ".".join("a" * length for length in (63, 63, 63, 62)) + "/icon.png",
+        "https://api.github.com/icon.png",
+        "https://API.GitHub.Com/icon.png",
+        "https://cdn.api.github.com.example.com/icon.png",
+        "https://icons.example.com/proxy?url=https://api.github.com/icon.png",
+        "https://icons.example.com/proxy?url=https%3A%2F%2Fapi%2Egithub%2Ecom%2Ficon.png",
+        "https://icons.example.com/%25252561pi.github.com/icon.png",
+        "https://icons.example.com/%2525252541.png",
+    ],
+)
+def test_index_rejects_invalid_icon_urls(schema_bundle, index_without_self_update, url):
+    payload = index_without_self_update
+    payload["apps"][1]["icon_url"] = url
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert any("@ apps.1.icon_url:" in error for error in errors)
+    assert any("apps[1].icon_url:" in error for error in validate.validate_index_semantics(payload))
+
+
+@pytest.mark.parametrize("digest", ["A" * 64, "a" * 63, "a" * 65, "g" * 64, VALID_ICON_SHA256 + "\n"])
+def test_index_rejects_invalid_icon_sha256(schema_bundle, index_without_self_update, digest):
+    payload = index_without_self_update
+    payload["apps"][1]["icon_sha256"] = digest
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert any("@ apps.1.icon_sha256:" in error for error in errors)
+
+
+@pytest.mark.parametrize("schema_version", ["1.1.0\n", "1.1\u0662.0", "1.1.0\u0662", "1.01.0", "1.1.00"])
+@pytest.mark.parametrize("feature", [None, "icon_url", "selfUpdate"])
+def test_index_requires_canonical_schema_version(schema_bundle, index_without_self_update, schema_version, feature):
+    payload = index_without_self_update
+    payload["$meta"]["schemaVersion"] = schema_version
+    if feature == "icon_url":
+        payload["apps"][1]["icon_url"] = VALID_ICON_URL
+    if feature == "selfUpdate":
+        payload["$meta"]["selfUpdate"] = _valid_self_update()
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert any("@ $meta.schemaVersion:" in error for error in errors)
+    assert any("$meta.schemaVersion:" in error for error in validate.validate_index_semantics(payload))
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "1.0.1", "1.0.42"])
+@pytest.mark.parametrize(
+    ("schema_dir", "error_location"),
+    [(validate.SCHEMAS_DIR, "$meta.schemaVersion"), (V1_0_SCHEMAS_DIR, "apps.1")],
+)
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("icon_url", VALID_ICON_URL), ("icon_sha256", VALID_ICON_SHA256)],
+)
+def test_index_rejects_icons_in_1_0_x(
+    index_without_self_update, schema_version, schema_dir, error_location, field, value
+):
+    bundle = validate.load_schema_registry(schema_dir)
+    payload = index_without_self_update
+    payload["$meta"]["schemaVersion"] = schema_version
+    assert validate.validate_against_schema(payload, "index.schema.json", *bundle) == []
+
+    payload["apps"][1][field] = value
+    errors = validate.validate_against_schema(payload, "index.schema.json", *bundle)
+    assert any(f"@ {error_location}:" in error for error in errors)
+    assert any("icon fields require $meta.schemaVersion" in error for error in validate.validate_index_semantics(payload))
+
+
 @pytest.mark.parametrize("schema_version", ["1.1.0", "1.2.0"])
 @pytest.mark.parametrize("include_optional", [True, False])
 def test_index_self_update_valid_passes(schema_bundle, schema_version, include_optional):

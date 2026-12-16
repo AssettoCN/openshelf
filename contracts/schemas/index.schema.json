@@ -6,23 +6,43 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["$meta", "apps"],
+  "if": {
+    "anyOf": [
+      { "properties": { "$meta": { "required": ["selfUpdate"] } } },
+      {
+        "properties": {
+          "apps": {
+            "contains": {
+              "anyOf": [
+                { "required": ["icon_url"] },
+                { "required": ["icon_sha256"] }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "then": {
+    "properties": {
+      "$meta": {
+        "properties": {
+          "schemaVersion": {
+            "pattern": "^1\\.[1-9]"
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "$meta": {
       "type": "object",
       "additionalProperties": false,
       "required": ["schemaVersion", "generatedAt", "source", "phase", "count"],
-      "if": { "required": ["selfUpdate"] },
-      "then": {
-        "properties": {
-          "schemaVersion": {
-            "pattern": "^1\\.[1-9]\\d*\\.(0|[1-9]\\d*)$"
-          }
-        }
-      },
       "properties": {
         "schemaVersion": {
           "type": "string",
-          "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+          "pattern": "^1\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])"
         },
         "generatedAt": {
           "type": "string",
@@ -205,6 +225,19 @@
         },
         "homepage": {
           "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "icon_url": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl",
+          "pattern": "^https://(?=[^/?]{1,253}(?:[/?]|$))(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:[/?](?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?(?![\\s\\S])",
+          "not": { "pattern": "[Aa][Pp][Ii]\\.[Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]" },
+          "format": "openshelf-icon-url",
+          "description": "Catalog icon HTTPS URL with a port-free DNS hostname and optional path and query. The companion's blocked-host rule also covers percent-encoded URLs. Requires schemaVersion >= 1.1.0 within v1."
+        },
+        "icon_sha256": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Lowercase hex SHA-256 digest of the icon for companion cache invalidation. Requires schemaVersion >= 1.1.0 within v1."
         },
         "tags": {
           "type": "array",

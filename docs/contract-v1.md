@@ -9,7 +9,9 @@ This document defines the public OpenShelf v1 contract shared by the ACMods plat
 
 > **Versioning** — This specification starts at v1.0.0. Later minor versions remain additive unless a breaking change is explicitly declared.
 >
-> Compatibility with the repository's current 1.0.x schema requires the entire catalog to satisfy the schema in `contracts/tests/fixtures/v1.0.0/` and omit `$meta.selfUpdate`. The schema forbids unknown fields in `$meta`. See [Self-update rollout](#self-update-rollout) before publishing `$meta.selfUpdate`.
+> Strict 1.0.x validation requires the entire catalog to satisfy the frozen schemas in `contracts/tests/fixtures/v1.0.0/`. The schemas reject unknown fields in `$meta` and `apps[]`, including `$meta.selfUpdate`, `icon_url`, and `icon_sha256`. See [Self-update rollout](#self-update-rollout) and [App icons](#app-icons) for the 1.1.0 fields.
+>
+> When reading `1.x` catalogs, companion clients MUST ignore optional fields they do not recognize.
 >
 > This compatibility statement applies to the schemas as updated during the prerelease removal of `screenshots`. The early v1.0.0 schema required `screenshots`. The removal updated the current catalog schema and the v1.0.0 compatibility fixture in the same commit. The example catalog kept its `schemaVersion` at `1.1.0`.
 
@@ -44,6 +46,12 @@ Every app entry MUST declare `packaging` as either `release_zip` or `source_zip`
 - **Extraction:** Installer MUST strip **exactly one** outer top-level directory (`strip_outer_dirs: 1`), aligned with AstrBot `zip_updater.py` archive extraction semantics, and place the resulting contents into `install_target`.
 - **Integrity:** `size` is required; `whole_sha256` is strongly recommended and validated as 64-hex whenever present.
 
+### 2.3 Packaged App Icon
+
+Authors place `icon.png` in the app installation root. For `release_zip` this is `<install_target>/icon.png`. For `source_zip` it is `icon.png` at the archive root after stripping one outer directory. If `icon.png` is absent, the scanner may look for `logo.png`.
+
+The image MUST be a square PNG from 64 × 64 to 512 × 512 pixels and at most 256 KB. The recommended size is 256 × 256 pixels. Missing icons do not block review or installation.
+
 ---
 
 ## 3. Contract Payloads
@@ -56,7 +64,7 @@ The seven schemas in `contracts/schemas/` and the two schemas in the v1.0.0 comp
 
 Top-level object with `$meta` and `apps[]`:
 
-- **`$meta`**: `schemaVersion` (`1.x.y`), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), optional `rulesVersion`, and optional `selfUpdate` (introduced in `1.1.0`).
+- **`$meta`**: `schemaVersion` (`1.x.y` with ASCII digits, no leading zeroes in `x` or `y`, and no extra characters), `generatedAt` (RFC 3339 UTC timestamp), `source` (HTTPS URL), `phase` (`1`), `count` (MUST equal `len(apps)`), optional `rulesVersion`, and optional `selfUpdate` (introduced in `1.1.0`).
 - **`$meta.selfUpdate`** *(optional, `additionalProperties: false`)* describes a companion upgrade with locking and rollback support. If present, `$meta.schemaVersion` MUST be at least `1.1.0` within v1. A `1.0.x` catalog MUST omit this field.
   - `enabled` *(boolean, required)*: Feature gate / kill-switch controlling whether clients may offer or perform a self-update from this descriptor.
   - `version` *(SemVer 2.0.0, required)*: Target companion version.
@@ -73,6 +81,18 @@ Top-level object with `$meta` and `apps[]`:
 `$meta.selfUpdate` is opt-in starting with `1.1.0`. Producers MUST omit the field while serving any strict 1.0.x consumers. They MAY include it only after all consumers of that catalog support 1.1.0.
 
 The strict 1.0.x schema sets `additionalProperties: false` on `$meta`. An unknown `selfUpdate` key therefore causes the validator to reject the **entire catalog**, even when `enabled` is `false`. Producers can continue to omit the field on 1.1.0 and later v1 catalogs.
+
+#### App icons
+
+Each app entry may independently include either or both of these fields starting with `1.1.0` within v1.
+
+- `icon_url` is the HTTPS URL of the app's catalog icon. It uses `packaging.schema.json#/$defs/httpsUrl` and follows the companion's URL restrictions.
+  - Use lowercase `https://` and a DNS-style hostname of at most 253 characters with at least two dot-separated labels. Each label is 1–63 ASCII letters, digits, or hyphens and starts and ends with a letter or digit. Explicit ports, embedded credentials, trailing dots, and bracketed IPv6 addresses are forbidden.
+  - The optional path and query may contain ASCII letters, digits, `-._~`, `:/?@!$&'()*+,;=`, and percent escapes of the form `%HH` with two hexadecimal digits. Whitespace, raw non-ASCII characters, and fragments are forbidden.
+  - The validator rejects any case-insensitive occurrence of `api.github.com` anywhere in the URL, including within a longer hostname, the path, or the query. The `openshelf-icon-url` format checks the original URL and the results of up to four percent-decoding passes and rejects URLs that still contain `%HH` escapes after the fourth pass.
+- `icon_sha256` is the SHA-256 digest of the icon bytes as exactly 64 lowercase hexadecimal characters. The companion uses it to invalidate its icon cache when the image changes.
+
+Producers MUST omit both fields in `1.0.x` catalogs and while serving strict 1.0.x validators. Either field causes those validators to reject the entire catalog.
 
 ### 3.2 Change Polling Descriptor (`index-md5.json` — `index-md5.schema.json`)
 
