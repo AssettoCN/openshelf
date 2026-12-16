@@ -56,6 +56,23 @@ return {
     t.reject("invalid icon_sha256", decode("1.1.0"))
     app.icon_sha256 = "abcd"
     t.reject("invalid icon_sha256", decode("1.1.0"))
+    app.icon_sha256 = nil
+    for _, invalid in ipairs({
+      "https://:443/icon.png", "https://icons.example.com:noport/icon.png", "https://icons.example.com/bad%ZZ.png",
+      "https://icons.example.com/an icon.png", "https://user@icons.example.com/icon.png",
+      "https://[2001:::1]/icon.png", "https://icons.example.com/icon.png\n",
+    }) do
+      app.icon_url = invalid
+      t.reject("invalid icon_url", decode("1.1.0"))
+    end
+    for _, eligible in ipairs({
+      "https://icons.example.com:8443/assets/icon@2x.png?size=256",
+      "https://[2001:db8::1]:8443/icon.png",
+      "https://api.github.com/icon.png",
+    }) do
+      app.icon_url = eligible
+      t.equal(assert(decode("1.1.0")).apps[1].icon_url, eligible)
+    end
   end,
 
   unknownMetaAndAppFieldsAreIgnoredInCatalogAndCache = function(t)
@@ -63,9 +80,12 @@ return {
     local client = catalog.new(fake.adapter)
     local raw = fixture.app("example")
     raw.optionalFutureField, raw._sourceId = { enabled = true }, "pretend-source"
+    raw.security.optionalFutureField = { score = 3 }
+    raw.security.findings = { "SEC-WARN-001" }
     for _, version in ipairs({ "1.0.9", "1.1.0", "1.21.0" }) do
       local payload = fixture.index(source, { raw })
       payload["$meta"].schemaVersion, payload["$meta"].optionalFutureField = version, true
+      payload.optionalFutureField = { true }
       local body = assert(json.encode(payload))
       local fingerprint = fixture.fingerprint(body)
       fingerprint.schemaVersion = version
@@ -75,13 +95,25 @@ return {
       t.equal(result.apps[1].id, raw.id)
       t.equal(result.apps[1]._sourceId, source.id)
       t.equal(result.apps[1].optionalFutureField, nil)
+      t.equal(result.apps[1].security.optionalFutureField, nil)
+      t.equal(result.apps[1].security.findings[1], "SEC-WARN-001")
       local normalized = result.bySource[source.id].index
+      t.equal(normalized.optionalFutureField, nil)
       t.equal(normalized["$meta"].optionalFutureField, nil)
       t.equal(normalized.apps[1]._sourceId, nil)
       t.equal(assert(sync(client, { source })).fromCache, true)
     end
-    raw.license = nil
-    t.reject("invalid license", index.decode(assert(json.encode(fixture.index(source, { raw })))))
+    local function parse()
+      return index.decode(assert(json.encode(fixture.index(source, { raw }))))
+    end
+    raw.security.status = "unknown"
+    t.reject("invalid security review", parse())
+    raw.security.status, raw.security.findings = "warn", { "bad" }
+    t.reject("invalid security review", parse())
+    raw.security.findings, raw.security.reviewed_at = {}, nil
+    t.reject("invalid security review", parse())
+    raw.security.reviewed_at, raw.license = fixture.generatedAt, nil
+    t.reject("invalid license", parse())
   end,
 
   sourceArchiveMustPinDeclaredRepoAndRef = function(t)

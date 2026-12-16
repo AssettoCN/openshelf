@@ -2,6 +2,7 @@ local hash = require("lib/hash")
 local json = require("lib/json")
 local path = require("lib/path")
 local schema = require("lib/schema")
+local semver = require("lib/semver")
 
 local archive = {}
 local MiB = 1024 * 1024
@@ -136,6 +137,59 @@ function archive.prepare(fs, app, body, limits)
   return { files = files, size = total, read = function(filename) return content[filename] end }
 end
 
+local function manifestFields(ini)
+  if type(ini) ~= "string" or #ini > 64 * 1024 or ini:find("%z") then return nil end
+  local fields, section = {}
+  ini = ini:gsub("^\239\187\191", "")
+  for line in ini:gmatch("[^\r\n]+") do
+    line = line:gsub("[;#].*$", "")
+    local heading = line:match("^%s*%[([^%]]+)%]%s*$")
+    if heading then section = heading:upper() end
+    local key, value = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+    if key and section then
+      key = key:upper()
+      if section == "ABOUT" and key == "NAME" then
+        fields.name = value
+      elseif section == "ABOUT" and key == "VERSION" then
+        if fields.version ~= nil then fields.duplicateVersion = true end
+        fields.version = value
+      elseif section:match("^WINDOW_.+$") and key == "FUNCTION_MAIN"
+        and value:match("^[A-Za-z_][A-Za-z0-9_]*$") then
+        fields.main = true
+      end
+    end
+  end
+  return fields
+end
+
+function archive.manifestVersion(ini)
+  local fields = manifestFields(ini)
+  if fields and not fields.duplicateVersion and semver.parse(fields.version) then return fields.version end
+  return nil
+end
+
+local function compileEntry(source, filename)
+  if source and source:byte(1) == 27 then return nil, "archive Lua entry must be source text: " .. filename end
+  if not source or not source:find("%S") or source:find("%z") then
+    return nil, "archive requires a nonempty main Lua script named " .. filename
+  end
+  local ok, chunk
+  -- Parse text only and discard the resulting function without calling it.
+  if type(loadstring) == "function" then
+    ok, chunk = pcall(loadstring, source, "@" .. filename, "t")
+  elseif type(load) == "function" then
+    local function readSource()
+      local text = source
+      source = nil
+      return text
+    end
+    ok, chunk = pcall(load, readSource, "@" .. filename, "t")
+  end
+  if not ok then return nil, "Lua source compiler is unavailable" end
+  if type(chunk) ~= "function" then return nil, "archive Lua entry has invalid syntax: " .. filename end
+  return true
+end
+
 function archive.validateRunnable(prepared, target)
   local folder = archive.target(target)
   if not folder then return nil, "invalid install_target" end
@@ -145,32 +199,13 @@ function archive.validateRunnable(prepared, target)
     local filename = files[path.caseKey(target .. "/" .. relative)]
     return filename and prepared.read(filename)
   end
-  local ini = read("manifest.ini")
-  if not ini or #ini > 64 * 1024 or ini:find("%z") then
-    return nil, "archive requires a usable manifest.ini"
-  end
-  local section, name, main
-  ini = ini:gsub("^\239\187\191", "")
-  for line in ini:gmatch("[^\r\n]+") do
-    line = line:gsub("[;#].*$", "")
-    local heading = line:match("^%s*%[([^%]]+)%]%s*$")
-    if heading then section = heading:upper() end
-    local key, value = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
-    if key and section then
-      key = key:upper()
-      if section == "ABOUT" and key == "NAME" then name = value end
-      if section:match("^WINDOW_.+$") and key == "FUNCTION_MAIN"
-        and value:match("^[A-Za-z_][A-Za-z0-9_]*$") then main = true end
-    end
-  end
-  if not name or name == "" or not main then
+  local manifest = manifestFields(read("manifest.ini"))
+  if not manifest then return nil, "archive requires a usable manifest.ini" end
+  if not manifest.name or manifest.name == "" or not manifest.main then
     return nil, "archive manifest.ini requires [ABOUT] NAME and [WINDOW_*] FUNCTION_MAIN"
   end
-  local script = read(folder .. ".lua")
-  if not script or not script:find("%S") or script:find("%z") then
-    return nil, "archive requires a nonempty main Lua script named " .. folder .. ".lua"
-  end
-  return true
+  local filename = folder .. ".lua"
+  return compileEntry(read(filename), filename)
 end
 
 return archive

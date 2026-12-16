@@ -121,6 +121,31 @@ return {
     t.equal(#fake.requests, before)
   end,
 
+  portedIconDoesNotRejectCatalogOrMakeARequest = function(t)
+    local fake, png = fixture.new(), testPng(t)
+    fake.source.hostAllowlist[#fake.source.hostAllowlist + 1] = "icons.example.com"
+    bundled(fake, t)
+    local radar, flashlight = network.app("csp-radar"), network.app("csp-flashlight")
+    radar.icon_url = "https://icons.example.com:8443/assets/icon@2x.png?size=256"
+    flashlight.icon_url, flashlight.icon_sha256 = url, hash.sha256(png)
+    fake.routes[radar.icon_url], fake.routes[url] = { body = png }, { body = png }
+    network.serve(fake, fake.source, { radar, flashlight })
+    local app, view = controller.new(fake.adapter), nativeView()
+    app.start()
+    t.equal(app.state.catalogStatus, "ready")
+    t.equal(#app.state.items, 2)
+    view.render(app)
+    t.equal(app.state.items[1].id, radar.id)
+    t.equal(app.state.items[1].iconStatus, "fallback")
+    t.equal(app.state.items[2].iconStatus, "download")
+    t.equal(#fake.requests, 2)
+    t.equal(fake.requests[2], url)
+    t.equal(#view.images, 1)
+    t.equal(view.images[1], cache .. flashlight.icon_sha256 .. ".png")
+    assert(view.geometry > 0)
+    assert(table.concat(app.state.diagnostics, "\n"):find("图标地址未通过白名单检查", 1, true))
+  end,
+
   rejectsUntrustedIconsWithoutPersistingOrLoggingUrls = function(t)
     local fake, png = fixture.new(), testPng(t)
     bundled(fake, t)
@@ -179,8 +204,58 @@ return {
     fake.put(file, png .. "invalid checksum")
     local corruptCache = icons.new(fake.adapter, function(event) seen[#seen + 1] = event.status end)
     t.equal(corruptCache.catalogIcon(fake.source, url, expected), nil)
-    t.equal(seen[#seen], "icon_hash")
+    t.equal(seen[#seen - 1], "icon_hash")
+    t.equal(seen[#seen], "icon_network")
+    t.equal(fake.bytes(file), nil)
     t.equal(#fake.requests, 3)
+  end,
+
+  invalidCachedFilesAreDeletedBeforeRefetch = function(t)
+    local png = testPng(t)
+    local expected = hash.sha256(png)
+    local file = cache .. expected .. ".png"
+    for _, case in ipairs({ { "not a PNG", "icon_format" }, { png .. "bad digest", "icon_hash" } }) do
+      local fake, diagnostics = fixture.new(), {}
+      fake.put(file, case[1])
+      fake.routes[url] = { body = png, delay = true }
+      local client = icons.new(fake.adapter, function(event) diagnostics[#diagnostics + 1] = event.status end)
+      local image, status = client.catalogIcon(fake.source, url, expected)
+      t.equal(image, nil)
+      t.equal(status, "loading")
+      t.equal(diagnostics[1], case[2])
+      t.equal(fixture.count(fake, "delete", file), 1)
+      t.equal(fake.bytes(file), nil)
+      t.equal(#fake.requests, 1)
+      fake.release()
+      t.equal(client.catalogIcon(fake.source, url, expected), file)
+      t.equal(fake.bytes(file), png)
+      local nextClient = icons.new(fake.adapter)
+      image, status = nextClient.catalogIcon(fake.source, url, expected)
+      t.equal(image, file)
+      t.equal(status, "cache")
+      t.equal(#fake.requests, 1)
+    end
+  end,
+
+  cacheDeletionFailureFallsBackAndNextClientCanRecover = function(t)
+    local fake, png = fixture.new(), testPng(t)
+    local expected = hash.sha256(png)
+    local file = cache .. expected .. ".png"
+    local diagnostic
+    fake.put(file, "corrupt")
+    fake.routes[url] = { body = png }
+    fake.fail = function(action, filename) return action == "delete" and filename == file end
+    local client = icons.new(fake.adapter, function(event) diagnostic = event.status end)
+    local image, status = client.catalogIcon(fake.source, url, expected)
+    t.equal(image, nil)
+    t.equal(status, "fallback")
+    t.equal(diagnostic, "icon_cache")
+    t.equal(#fake.requests, 0)
+    t.equal(fake.bytes(file), "corrupt")
+    fake.fail = nil
+    t.equal(icons.new(fake.adapter).catalogIcon(fake.source, url, expected), file)
+    t.equal(#fake.requests, 1)
+    t.equal(fake.bytes(file), png)
   end,
 
   coalescesDownloadsAndBoundsInFlightRequests = function(t)

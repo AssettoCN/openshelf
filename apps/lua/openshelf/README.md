@@ -74,8 +74,9 @@ list in `result.bySource`. The lowest priority number wins duplicate IDs, and st
 snapshots are used when every enabled source fails. `client.cancel()` and a new
 `client.sync(...)` both discard older callbacks.
 
-The Lua reader skips unknown optional keys in v1 catalog metadata and app entries.
-It validates recognized keys and discards wire values for the internal `_sourceId`.
+The Lua reader skips unknown optional keys in v1 catalog objects, metadata, app
+entries, and their security reviews. It validates recognized keys, including
+security findings, and discards wire values for the internal `_sourceId`.
 
 Source archives must pin the declared GitHub repository and exact tag or 40-character
 commit. Accepted forms are GitHub `/archive/refs/tags/<tag>.zip` and
@@ -103,11 +104,14 @@ most two concurrent GETs, with one in flight per URL. Paths are scoped through t
 filesystem adapter. The persistent cache lives under `cache/icons/` inside the
 companion. SHA-256 entries use `<digest>.png` and are checked on read and download.
 Without a digest, `url-<sha256 of URL>.png` stays valid for the same URL until the
-cache file is cleared. Failed lookups use the default icon for the session. Updating
-the supplied digest selects a new cache entry.
+cache file is cleared. A cache file with invalid PNG data or a mismatched digest
+is deleted before a fresh fetch. Failed cache deletion or download uses the default
+icon for the session. Updating the supplied digest selects a new cache entry.
 
+The catalog can carry a syntactically valid HTTPS icon URL with an explicit port.
 Shelf icon requests use the source's exact HTTPS allowlist and the redirect policy
-below. Failed downloads use the geometric fallback. Diagnostics show the failure
+below, which rejects explicit ports. An icon that cannot be fetched uses the
+geometric fallback while the catalog remains usable. Diagnostics show the failure
 category and may include the approved hostname. [CSP UI SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_ui.lua)
 
 Use `mirrors.candidates(source, appOrUrl, list)` to inspect ordered candidates.
@@ -186,8 +190,11 @@ Updates and uninstalls require a known idle app. Updates also require a newer ve
 from the source recorded at installation. Before writing a Lua app, the engine checks
 for `manifest.ini` with `[ABOUT] NAME` and a `[WINDOW_*] FUNCTION_MAIN` naming a Lua
 function, plus a nonempty `<install_target basename>.lua` at the package root. This
-layout matches the Radar and Flashlight releases. File ownership comes from the installed
-manifest. The engine avoids overwriting unowned files, writes the app descriptor after
+layout matches the Radar and Flashlight releases. The engine compiles that entry as
+Lua source and discards the compiled function. Bytecode, syntax errors, and
+unavailable compiler support prevent installation or update before any payload
+write. File ownership comes from the installed manifest. The engine avoids
+overwriting unowned files, writes the app descriptor after
 the payload, then atomically writes the installed manifest. It uses the native directory
 uninstaller only after checking that the directory contains declared files and their
 parents. Otherwise it removes the declared files individually. Successful installs
@@ -197,13 +204,15 @@ Use `client.isProtected(appOrId)` for the companion, `client.selfUpdateOffer()` 
 eligibility, and `client.selfUpdate(done)` to apply a selected update. The default
 registry is the update authority, or set `options.selfUpdateSourceId` explicitly.
 Inject `options.currentVersion` as a string or a function when needed. The engine
-otherwise reads the companion's `manifest.ini`. The entry point passes the
+otherwise uses `[ABOUT] VERSION` in the companion's installed `manifest.ini` as the
+current version. The entry point passes the
 AC-root-relative inventory from `companion-files.txt` as `options.companionFiles`
 so a manually installed companion can replace its shipped files on its first update.
 The candidate ZIP must match its own inventory and contain the package's required
 root files and each file recorded in the currently installed release inventory.
-It also needs valid defaults and the runnable Lua layout. The app cache and installed
-manifest are excluded from archive ownership. An offer appears in the window only
+It also needs valid defaults, a compilable Lua entry, and exactly one valid
+`[ABOUT] VERSION` whose text matches the offer, including any build metadata.
+The app cache and installed manifest are excluded from archive ownership. An offer appears in the window only
 after a verified current catalog supplies an eligible update.
 
 The lock and verified backup files are staged under `apps/.openshelf-work`, configurable
@@ -219,4 +228,5 @@ manifest or companion record was absent, remove the newly added companion record
 The operator handles locks and interrupted transactions left after process termination.
 CSP exposes ZIP names and extracted bytes through these APIs, so the expanded-size
 limits are checked after CSP returns each individual entry. Live CSP Web behavior,
-file moves and hot reload, fonts, window scaling, and native dialogs are P4 checks.
+compiler availability, file moves and hot reload, fonts, window scaling, and native
+dialogs are P4 checks.

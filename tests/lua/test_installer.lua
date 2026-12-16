@@ -62,7 +62,8 @@ return {
     app.packaging, app.tag = "source_zip", "v1"
     app.download_url = "https://github.com/" .. app.repo .. "/archive/refs/tags/v1.zip"
     local ini = fixture.appManifest()
-    local body = fake.zip({ ["repository-v1/manifest.ini"] = ini, ["repository-v1/csp-radar.lua"] = "main" })
+    local body = fake.zip({ ["repository-v1/manifest.ini"] = ini,
+      ["repository-v1/csp-radar.lua"] = "function script.windowMain() end" })
     fake.serveArchive(app, body, true)
     fake.adapter.capabilities.ac.noticeNewApp = false
     local result = assert(fixture.operation(fake.client({ app }), "install", id))
@@ -147,6 +148,7 @@ return {
       { { [target .. "README.md"] = "docs only" }, "manifest.ini" },
       { { [target .. "manifest.ini"] = "[ABOUT]\nNAME=Test\n", [target .. "csp-radar.lua"] = "main" }, "FUNCTION_MAIN" },
       { { [target .. "manifest.ini"] = fixture.appManifest(), [target .. "csp-radar.lua"] = " " }, "main Lua script" },
+      { { [target .. "manifest.ini"] = fixture.appManifest(), [target .. "csp-radar.lua"] = "return\0" }, "main Lua script" },
     }
     for _, case in ipairs(cases) do
       local fake = fixture.new()
@@ -162,6 +164,52 @@ return {
       t.equal(fixture.count(fake, "write"), 0)
       t.equal(fixture.count(fake, "delete"), 0)
     end
+  end,
+
+  brokenLuaEntriesFailBeforeInstallOrUpdateWrites = function(t)
+    local entry, payload = target .. "csp-radar.lua", target .. "old.ini"
+    local oldEntry = "function script.windowMain() return 1 end"
+    for _, operation in ipairs({ "install", "update" }) do
+      for _, case in ipairs({ { "function script.windowMain(", "invalid syntax" }, { "\27LJ\0", "source text" } }) do
+        local fake = fixture.new()
+        if operation == "update" then
+          fake.put(entry, oldEntry)
+          fake.put(payload, "old data")
+          fake.installed({ [id] = fixture.record(id, { entry, payload }) })
+        end
+        local saved = fake.bytes(fixture.manifestPath)
+        local app = release(fake, "1.1.0", { [entry] = case[1] })
+        t.reject(case[2], fixture.operation(fake.client({ app }), operation, id))
+        t.equal(#fake.requests, 1)
+        t.equal(fake.bytes(entry), operation == "update" and oldEntry or nil)
+        t.equal(fake.bytes(payload), operation == "update" and "old data" or nil)
+        t.equal(fake.bytes(fixture.manifestPath), saved)
+        t.equal(fixture.count(fake, "write"), 0)
+        t.equal(fixture.count(fake, "delete"), 0)
+        t.equal(fixture.count(fake, "noticeNewApp"), 0)
+      end
+    end
+  end,
+
+  validationCompilesWithoutRunningTopLevelCode = function(t)
+    local fake = fixture.new()
+    local entry = target .. "csp-radar.lua"
+    local code = "error('entry must only be executed by CSP')\nfunction script.windowMain() end"
+    local app = release(fake, "1.1.0", { [entry] = code })
+    local client = fake.client({ app })
+    local standardLoad, standardLoadstring = _G.load, _G.loadstring
+    local ok, err = pcall(function()
+      _G.load, _G.loadstring = nil, nil
+      t.reject("Lua source compiler is unavailable", fixture.operation(client, "install", id))
+      t.equal(fixture.count(fake, "write"), 0)
+      t.equal(fixture.count(fake, "noticeNewApp"), 0)
+      _G.load = standardLoad
+      local result, failure = fixture.operation(client, "install", id)
+      assert(result, failure)
+      t.equal(fake.bytes(entry), code)
+    end)
+    _G.load, _G.loadstring = standardLoad, standardLoadstring
+    assert(ok, err)
   end,
 
   fileAndManifestFailuresRollBack = function(t)

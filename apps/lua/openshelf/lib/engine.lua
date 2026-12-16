@@ -246,7 +246,7 @@ function engine.new(adapter, defaults, options)
         return finish(op, nil, "self-update offer changed during download")
       end
       local complete
-      complete, failure = selfupdate.validatePackage(fs, prepared, appDir)
+      complete, failure = selfupdate.validatePackage(fs, prepared, appDir, offer.version)
       if not complete then return finish(op, nil, failure) end
     else
       if status == "installed" and old then return finish(op, nil, "app is already installed") end
@@ -473,31 +473,21 @@ function engine.new(adapter, defaults, options)
     advance()
   end
 
-  local function companionVersion(model)
+  local function companionVersion()
     local version = options.currentVersion
     if type(version) == "function" then
       local ok, value = pcall(version)
       version = ok and value or nil
     end
-    if version == nil then
-      local ini = transaction.read(fs, appDir .. "/manifest.ini")
-      local section = ""
-      for line in (ini or ""):gmatch("[^\r\n]+") do
-        section = line:match("^%s*%[([^%]]+)%]") or section
-        local found = section:upper() == "ABOUT" and line:match("^%s*[Vv][Ee][Rr][Ss][Ii][Oo][Nn]%s*=%s*(%S+)")
-        if found then version = found; break end
-      end
-    end
-    local old = model.apps[companionId]
-    if old and (not semver.parse(version) or semver.isNewer(old.version, version) == true) then return old.version end
-    return version
+    if version ~= nil then return version end
+    return archive.manifestVersion(transaction.read(fs, appDir .. "/manifest.ini"))
   end
 
   function client.selfUpdateOffer()
     local model, failure = readManifest()
     if not model then return nil, failure end
     local route = catalog and catalog.bySource and catalog.bySource[primary]
-    return selfupdate.offer(route, companionVersion(model))
+    return selfupdate.offer(route, companionVersion())
   end
 
   function client.selfUpdate(done)

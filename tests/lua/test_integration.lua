@@ -84,7 +84,7 @@ return {
     local options = { defaultRegistry = fake.source, defaultMirrors = fake.mirrors }
     local root = "apps/lua/csp-radar/"
     local raw = fixture.app(radar)
-    local archive = fake.zip(installFixture.runnable(raw, { [root .. "csp-radar.lua"] = "script" }))
+    local archive = fake.zip(installFixture.runnable(raw, {}))
     fake.serveArchive(raw, archive)
     fake.routes[fake.source.url] = { body = assert(json.encode(fixture.index(fake.source, { raw }))), delay = true }
     fake.files["defaults.json"] = assert(json.encode(options))
@@ -98,7 +98,7 @@ return {
     t.equal(app.state.items[1].id, radar)
     t.equal(app.state.installed[radar], nil)
     app.actions.install(radar)
-    t.equal(fake.bytes(root .. "csp-radar.lua"), "script")
+    t.equal(fake.bytes(root .. "csp-radar.lua"), "function script.windowMain() end")
     t.equal(app.state.installed[radar].version, raw.version)
     t.equal(app.state.feedback.text, "插件已安装。")
     t.equal(installFixture.count(fake, "noticeNewApp", radar), 1)

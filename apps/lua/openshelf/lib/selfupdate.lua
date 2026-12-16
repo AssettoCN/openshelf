@@ -1,3 +1,4 @@
+local archive = require("lib/archive")
 local hash = require("lib/hash")
 local path = require("lib/path")
 local registry = require("lib/registry")
@@ -24,7 +25,7 @@ function selfupdate.inventory(bytes, appDir)
   if includesInventory and path.checkUnique(files) then return files end
 end
 
-function selfupdate.validatePackage(fs, prepared, appDir)
+function selfupdate.validatePackage(fs, prepared, appDir, expectedVersion)
   local inventoryPath = appDir .. "/companion-files.txt"
   local current, err = transaction.read(fs, inventoryPath)
   if err then return nil, "companion inventory read failed: " .. err end
@@ -47,6 +48,9 @@ function selfupdate.validatePackage(fs, prepared, appDir)
   if not registry.decodeDefaults(prepared.read(appDir .. "/defaults.json")) then
     return nil, "self-update package contains invalid defaults.json"
   end
+  local version = archive.manifestVersion(prepared.read(appDir .. "/manifest.ini"))
+  if not version then return nil, "self-update manifest.ini requires a valid [ABOUT] VERSION" end
+  if version ~= expectedVersion then return nil, "self-update manifest.ini VERSION does not match the offer" end
   return true
 end
 

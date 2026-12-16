@@ -3,6 +3,13 @@ local hash = require("lib/hash")
 local selfupdate = require("lib/selfupdate")
 
 local root = fixture.target .. "/"
+local replacement = "function script.windowMain() return 'new companion' end"
+
+local function serve(fake, descriptor, files)
+  local zip = fake.zip(files)
+  descriptor.size, descriptor.whole_sha256 = #zip, hash.sha256(zip)
+  fake.routes[descriptor.download_url] = { body = zip }
+end
 
 local function setup(t, tracked)
   local fake = fixture.new()
@@ -20,15 +27,14 @@ local function setup(t, tracked)
   end
   local files = {}
   for filename in inventory:gmatch("[^\r\n]+") do files[filename] = "release file" end
-  files[root .. "openshelf.lua"] = "new companion"
+  files[root .. "openshelf.lua"] = replacement
   files[root .. "manifest.ini"] = fixture.appManifest("1.1.0")
   files[root .. "defaults.json"] = t.read(root .. "defaults.json")
   files[root .. "companion-files.txt"] = inventory .. root .. "lib/new.lua\n"
   files[root .. "lib/new.lua"] = "new library"
-  local zip = fake.zip(files)
-  local descriptor = { enabled = true, min_version = "1.0.0", version = "1.1.0", size = #zip,
-    whole_sha256 = hash.sha256(zip), download_url = "https://github.com/AssettoCN/openshelf/releases/download/v1.1.0/openshelf.zip" }
-  fake.routes[descriptor.download_url] = { body = zip }
+  local descriptor = { enabled = true, min_version = "1.0.0", version = "1.1.0",
+    download_url = "https://github.com/AssettoCN/openshelf/releases/download/v1.1.0/openshelf.zip" }
+  serve(fake, descriptor, files)
   return fake, descriptor, files, trusted
 end
 
@@ -61,7 +67,7 @@ return {
     t.equal(result.status, "self_updated")
     t.equal(result.record.sha256, descriptor.whole_sha256)
     t.equal(result.record.version, "1.1.0")
-    t.equal(fake.bytes(root .. "openshelf.lua"), "new companion")
+    t.equal(fake.bytes(root .. "openshelf.lua"), replacement)
     t.equal(fake.bytes(root .. "cache/current.json"), "user cache")
     t.equal(fake.bytes(fixture.lockPath), nil)
     t.equal(fixture.count(fake, "restartApp"), 1)
@@ -97,10 +103,54 @@ return {
     local options = { companionFiles = trusted }
     local result = assert(fixture.operation(fake.client({}, options, descriptor), "selfUpdate"))
     t.equal(result.record.version, "1.1.0")
-    t.equal(fake.bytes(root .. "openshelf.lua"), "new companion")
+    t.equal(fake.bytes(root .. "openshelf.lua"), replacement)
     t.equal(fake.bytes(root .. "cache/current.json"), "user cache")
     assert(result.warnings[1]:find("restart manually", 1, true))
     assert(fake.bytes(result.backupPath .. "/backup-index.txt"))
+  end,
+
+  checksActualVersionAndRejectsUnusablePayloads = function(t)
+    local noVersion = fixture.appManifest():gsub("VERSION=[^\n]+\n", "")
+    local cases = {
+      { "manifest.ini", fixture.appManifest(), "VERSION does not match the offer" },
+      { "manifest.ini", fixture.appManifest("1.1.0+other"), "VERSION does not match the offer" },
+      { "manifest.ini", noVersion, "requires a valid [ABOUT] VERSION" },
+      { "manifest.ini", fixture.appManifest("1.bad"), "requires a valid [ABOUT] VERSION" },
+      { "manifest.ini", fixture.appManifest("1.1.0") .. "[ABOUT]\nVERSION=1.1.0\n", "requires a valid [ABOUT] VERSION" },
+      { "openshelf.lua", "function script.windowMain(", "invalid syntax" },
+    }
+    for _, case in ipairs(cases) do
+      local fake, descriptor, files = setup(t, true)
+      local backup = "apps/.openshelf-work/self-old/backup-index.txt"
+      fake.put(backup, "old backups")
+      local originalManifest, originalIni = fake.bytes(fixture.manifestPath), fake.bytes(root .. "manifest.ini")
+      files[root .. case[1]] = case[2]
+      serve(fake, descriptor, files)
+      t.reject(case[3], fixture.operation(fake.client({}, nil, descriptor), "selfUpdate"))
+      t.equal(#fake.requests, 1)
+      t.equal(fake.bytes(fixture.manifestPath), originalManifest)
+      t.equal(fake.bytes(root .. "manifest.ini"), originalIni)
+      t.equal(fake.bytes(root .. "openshelf.lua"), "old companion")
+      t.equal(fake.bytes(backup), "old backups")
+      t.equal(fake.bytes(fixture.lockPath), nil)
+      t.equal(fixture.count(fake, "exclusive"), 1)
+      t.equal(fixture.count(fake, "write"), 0)
+      t.equal(fixture.count(fake, "restartApp"), 0)
+    end
+  end,
+
+  oldManifestRecordCannotHideAnUpdate = function(t)
+    local fake, descriptor, _, trusted = setup(t, true)
+    fake.installed({ openshelf = fixture.record("openshelf", trusted, descriptor.version) })
+    fake.put(root .. "manifest.ini", "\239\187\191" .. fixture.appManifest():gsub("VERSION=1.0.0", "version = 1.0.0 ; installed"))
+    local client = fake.client({}, nil, descriptor)
+    local offer, failure = client.selfUpdateOffer()
+    assert(offer, failure)
+    t.equal(offer.version, descriptor.version)
+    local result = assert(fixture.operation(client, "selfUpdate"))
+    t.equal(result.status, "self_updated")
+    t.equal(fake.bytes(root .. "manifest.ini"), fixture.appManifest(descriptor.version))
+    t.reject("already current", client.selfUpdateOffer())
   end,
 
   incompleteReleaseKeepsRunningFilesAndPreviousBackups = function(t)

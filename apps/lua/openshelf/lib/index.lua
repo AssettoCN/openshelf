@@ -96,7 +96,7 @@ function index.validateApp(app)
   if app.summary ~= nil and not schema.text(app.summary, 0, 300) then return nil, "invalid summary" end
   if app.author ~= nil and not schema.text(app.author, 1, 100) then return nil, "invalid author" end
   if app.homepage ~= nil and not registry.host(app.homepage) then return nil, "invalid homepage" end
-  if app.icon_url ~= nil and not registry.host(app.icon_url) then return nil, "invalid icon_url" end
+  if app.icon_url ~= nil and not schema.httpsUrl(app.icon_url) then return nil, "invalid icon_url" end
   if app.icon_sha256 ~= nil and not schema.hex(app.icon_sha256, 64) then return nil, "invalid icon_sha256" end
   if app.tags ~= nil and not validStrings(app.tags, 10, tag) then return nil, "invalid tags" end
   if not validLicense(app.license) then return nil, "invalid license" end
@@ -146,9 +146,8 @@ end
 function index.decode(bytes)
   local data, err = json.decode(bytes)
   if data == nil then return nil, err end
-  local ok
-  ok, err = schema.object(data, indexFields)
-  if not ok then return nil, "index: " .. err end
+  data = knownObject(data, indexFields)
+  if not data then return nil, "index: expected an object" end
   local meta = knownObject(data["$meta"], metaFields)
   if not meta then return nil, "$meta: expected an object" end
   data["$meta"] = meta
@@ -167,11 +166,12 @@ function index.decode(bytes)
   for i, raw in ipairs(data.apps) do
     local app = knownObject(raw, appFields)
     if not app then return nil, "apps[" .. i .. "]: expected an object" end
+    app.security = knownObject(app.security, securityFields)
     if version.minor == "0" and (app.icon_url ~= nil or app.icon_sha256 ~= nil) then
       return nil, "apps[" .. i .. "]: icon fields require index schemaVersion 1.1.0 or newer"
     end
-    ok, err = index.validateApp(app)
-    if not ok then return nil, "apps[" .. i .. "]: " .. err end
+    local ok, appError = index.validateApp(app)
+    if not ok then return nil, "apps[" .. i .. "]: " .. appError end
     if seen[app.id] then return nil, "duplicate app id" end
     seen[app.id] = true
     data.apps[i] = app

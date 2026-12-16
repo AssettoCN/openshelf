@@ -54,4 +54,49 @@ function schema.text(value, minimum, maximum)
   return length ~= nil and length >= minimum and length <= maximum
 end
 
+local function ipv6Groups(value)
+  if value == "" then return 0 end
+  if value:sub(1, 1) == ":" or value:sub(-1) == ":" or value:find("::", 1, true) then return nil end
+  local groups = 0
+  for word in value:gmatch("[^:]+") do
+    if #word > 4 or word:find("[^%x]") then return nil end
+    groups = groups + 1
+  end
+  return groups
+end
+
+local function ipLiteral(value)
+  if value:match("^[vV]%x+%.[A-Za-z0-9._~!$&'()*+,;=:-]+$") then return true end
+  if value:find(".", 1, true) then
+    local prefix, ipv4 = value:match("^(.*:)(%d+%.%d+%.%d+%.%d+)$")
+    if not prefix then return false end
+    for octet in ipv4:gmatch("%d+") do
+      if #octet > 3 or (#octet > 1 and octet:sub(1, 1) == "0") or tonumber(octet) > 255 then return false end
+    end
+    value = prefix .. "0:0"
+  end
+  local left, right = value:match("^(.-)::(.*)$")
+  if not left then return ipv6Groups(value) == 8 end
+  local before, after = ipv6Groups(left), ipv6Groups(right)
+  return before ~= nil and after ~= nil and before + after < 8
+end
+
+-- Checks wire syntax; registry.allows controls actual requests.
+function schema.httpsUrl(value)
+  if type(value) ~= "string" then return false end
+  local authority, suffix = value:match("^https://([^/?#]+)(.*)$")
+  if not authority or authority:find("@", 1, true)
+    or suffix:find("[^A-Za-z0-9._~:/?@!$&'()*+,;=%%#-]") or suffix:match("#.*#")
+    or value:gsub("%%%x%x", ""):find("%", 1, true) then return false end
+  local host, port
+  if authority:sub(1, 1) == "[" then
+    host, port = authority:match("^%[([^%]]+)%](.*)$")
+    if not host or not ipLiteral(host) then return false end
+  else
+    host, port = authority:match("^([^:]+)(.*)$")
+    if not host or host:find("[^A-Za-z0-9._~!$&'()*+,;=%%-]") then return false end
+  end
+  return port == "" or port:match("^:[0-9]+$") ~= nil
+end
+
 return schema

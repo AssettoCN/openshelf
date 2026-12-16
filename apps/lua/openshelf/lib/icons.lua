@@ -92,11 +92,16 @@ function icons.new(adapter, diagnose)
     local bytes, err = transaction.read(fs, filename)
     if err then return fail("icon_cache") end
     if bytes ~= nil then
-      if not validPng(bytes) then return fail("icon_cache") end
-      if not matches(adapter, bytes, expected) then return fail("icon_hash") end
-      local image = imagePath(filename)
-      if not image then return fail("icon_cache") end
-      return finish("cache", image)
+      local invalid
+      if not validPng(bytes) then invalid = "icon_format"
+      elseif not matches(adapter, bytes, expected) then invalid = "icon_hash" end
+      if not invalid then
+        local image = imagePath(filename)
+        if not image then return fail("icon_cache") end
+        return finish("cache", image)
+      end
+      record(invalid, host)
+      if transaction.call(fs, "delete", filename) ~= true then return fail("icon_cache") end
     end
     if type(fs.writeAtomic) ~= "function" or type(fs.createFileDir) ~= "function" then return fail("icon_cache") end
     if active >= 2 then return nil, "waiting" end

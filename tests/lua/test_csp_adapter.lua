@@ -84,7 +84,7 @@ return {
     local item = network.app("csp-radar")
     local entry = item.install_target .. "/csp-radar.lua"
     item.icon_url, item.icon_sha256 = "https://ghfast.top/example/icon.png", hash.sha256(png)
-    fake.serveArchive(item, fake.zip(fixture.runnable(item, { [entry] = "app entry" })))
+    fake.serveArchive(item, fake.zip(fixture.runnable(item, {})))
     network.serve(fake, fake.source, { item })
     fake.routes[item.icon_url] = { body = png }
     fake.put(fixture.target .. "/defaults.json", assert(json.encode({
@@ -122,7 +122,7 @@ return {
 
     app.actions.install(item.id)
     t.equal(fake.requests[3], item.download_url)
-    t.equal(fake.bytes(entry), "app entry")
+    t.equal(fake.bytes(entry), "function script.windowMain() end")
     t.equal(app.state.installed[item.id].version, item.version)
     t.equal(#fake.requests, 3)
     assert(table.concat(app.state.diagnostics, "\n"):find("github.com · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
