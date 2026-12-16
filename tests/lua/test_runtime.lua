@@ -147,7 +147,7 @@ return {
         return config
       end,
     }
-    _G.web = { redirectSafe = true, get = function(url, callback)
+    _G.web = { get = function(url, callback)
       t.equal(url, source.url)
       requests, respond = requests + 1, callback
     end }
@@ -173,6 +173,7 @@ return {
     t.equal(requests, 1)
     for _, label in ipairs({
       "OpenShelf", "神力科莎开源插件商店", "在线", "目录中的雷达", source.url,
+      "openshelf.acmods.cn · 重定向由 CSP 跟随，仅校验初始网址。",
     }) do
       t.equal(shown[label], true)
     end

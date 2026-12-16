@@ -1,4 +1,8 @@
 local csp = require("lib/csp_adapter")
+local controller = require("lib/controller")
+local cspUi = require("lib/ui_csp")
+local hash = require("lib/hash")
+local json = require("lib/json")
 local net = require("lib/net")
 local fixture = require("fake_install")
 local network = require("fake_network")
@@ -74,7 +78,57 @@ return {
     t.reject("unsafe app storage path", adapter.storage.writeAtomic("../file.ini", "escape"))
   end,
 
-  zipApisAndCspRedirectPolicy = function(t)
+  builtinTransportSyncsDownloadsAndDrawsIcons = function(t)
+    local env, fake = environment()
+    local png = t.read(fixture.target .. "/icon.png")
+    local item = network.app("csp-radar")
+    local entry = item.install_target .. "/csp-radar.lua"
+    item.icon_url, item.icon_sha256 = "https://ghfast.top/example/icon.png", hash.sha256(png)
+    fake.serveArchive(item, fake.zip(fixture.runnable(item, { [entry] = "app entry" })))
+    network.serve(fake, fake.source, { item })
+    fake.routes[item.icon_url] = { body = png }
+    fake.put(fixture.target .. "/defaults.json", assert(json.encode({
+      defaultRegistry = fake.source, defaultMirrors = fake.mirrors,
+    })))
+    fake.put(fixture.target .. "/companion-files.txt", t.read(fixture.target .. "/companion-files.txt"))
+    env.web = { get = function(url, respond) return fake.adapter.call("web", "get", url, respond) end }
+    env.ac.noticeNewApp = function() return true end
+    local drawn
+    local function vec2(x, y) return { x = x, y = y } end
+    local function noop() end
+    env.ui = {
+      getCursor = function() return vec2(0, 0) end, availableSpaceX = function() return 316 end,
+      drawRect = noop, drawRectFilled = noop, drawLine = noop, drawCircle = noop, dummy = noop,
+      drawImage = function(filename) drawn = filename end,
+      isImageReady = function() return true end, rectVisible = function() return true end,
+    }
+    local adapter = assert(csp.new(env))
+    t.equal(adapter.capabilities.web.redirectSafe, false)
+    t.equal(adapter.capabilities.web.followsRedirects, true)
+    local app = controller.new(adapter)
+    app.start()
+    t.equal(app.state.catalogStatus, "ready")
+    t.equal(app.state.items[1].id, item.id)
+    t.equal(fake.requests[1], fake.source.url)
+    assert(table.concat(app.state.diagnostics, "\n"):find("primary.example · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
+
+    local image = app.actions.appIcon(item.id, app.state.items[1])
+    t.equal(fake.requests[2], item.icon_url)
+    local view = cspUi.new(adapter.ui, vec2, noop)
+    t.equal(view.iconVisible(), true)
+    view.title(item.name, "radar", image)
+    t.equal(drawn, "C:/AC/" .. fixture.target .. "/cache/icons/" .. item.icon_sha256 .. ".png")
+    assert(table.concat(app.state.diagnostics, "\n"):find("ghfast.top · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
+
+    app.actions.install(item.id)
+    t.equal(fake.requests[3], item.download_url)
+    t.equal(fake.bytes(entry), "app entry")
+    t.equal(app.state.installed[item.id].version, item.version)
+    t.equal(#fake.requests, 3)
+    assert(table.concat(app.state.diagnostics, "\n"):find("github.com · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
+  end,
+
+  rejectsUnsafeInitialUrlsAndHonorsStrictTransport = function(t)
     local env, fake = environment()
     local requests = 0
     local get = env.web.get
@@ -87,23 +141,45 @@ return {
     t.equal(adapter.fs.scanZip(body)[1], "bundle/main.lua")
     t.equal(adapter.fs.loadFromZip(body, "bundle/main.lua"), "archive data")
     t.reject("ZIP bytes", adapter.fs.loadFromZip("C:/outside.zip", "x"))
+    local source = network.source("primary", 1)
+    local function noDiagnostic() error("no request should be dispatched") end
+    for _, url in ipairs({
+      "http://github.com/demo", "https://other.github.com/demo", "https://github.com.invalid/demo",
+      "https://evilgithub.com/demo", "https://github.com@primary.example/demo", "https://github.com:443/demo",
+      "https://github.com./demo", "https://api.github.com/demo", "https://github.com/next/api%2egithub.com",
+    }) do
+      net.get(adapter, source, url, function(bytes, err) t.reject(nil, bytes, err) end, noDiagnostic)
+    end
+    t.equal(requests, 0)
+    net.get(adapter, source, source.url, function(bytes, err) t.reject("require diagnostics", bytes, err) end)
+    t.equal(requests, 0)
+    local warning
+    net.get(adapter, source, source.url, function(bytes) t.equal(bytes, "response") end,
+      function(event) warning = event end)
+    t.equal(warning.status, "redirect_follow")
+    t.equal(warning.level, "warn")
+    t.equal(warning.host, "primary.example")
+    t.equal(warning.message, "transport follows redirects; only the initial URL is validated")
+    t.equal(requests, 1)
+
+    t.reject("invalid CSP redirect policy", csp.new(env, { redirectPolicy = "unexpected" }))
+    adapter = assert(csp.new(env, { redirectPolicy = "strict" }))
     t.equal(adapter.capabilities.web.followsRedirects, false)
     t.equal(adapter.capabilities.web.redirectSafe, false)
-    local source = network.source("primary", 1)
     net.get(adapter, source, source.url, function(bytes, err) t.reject("redirect policy", bytes, err) end)
-    t.equal(requests, 0)
-    env.web.redirectSafe = true
-    adapter = assert(csp.new(env))
-    t.equal(adapter.capabilities.web.redirectSafe, true)
-    net.get(adapter, source, source.url, function(bytes) t.equal(bytes, "response") end)
     t.equal(requests, 1)
+    env.web.redirectSafe = true
     env.web.get = function(_, respond)
       requests = requests + 1
       respond(nil, { status = 302, headers = { location = "https://api.github.com/example" } })
     end
-    adapter = assert(csp.new(env))
-    net.get(adapter, source, source.url, function(bytes, err) t.reject("HTTP 302", bytes, err) end)
-    t.equal(requests, 2)
+    for _, options in ipairs({ {}, { redirectPolicy = "strict" } }) do
+      adapter = assert(csp.new(env, options))
+      t.equal(adapter.capabilities.web.redirectSafe, true)
+      t.equal(adapter.capabilities.web.followsRedirects, false)
+      net.get(adapter, source, source.url, function(bytes, err) t.reject("HTTP 302", bytes, err) end, noDiagnostic)
+    end
+    t.equal(requests, 3)
   end,
 
   missingCapabilitiesAndReparsePointsRefuseSafely = function(t)

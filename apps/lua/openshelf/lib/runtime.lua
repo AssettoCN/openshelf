@@ -13,6 +13,7 @@ local functions = {
     "childWindow", "availableSpaceX", "sameLine", "getCursor", "getCursorX", "setCursorX",
     "dummy", "beginGroup", "endGroup", "measureText", "itemRectMin", "itemRectMax",
     "drawRect", "drawRectFilled", "drawLine", "drawCircle", "drawText",
+    "drawImage", "isImageReady", "imageState", "rectVisible", "unloadImage", "setAsynchronousImagesLoading",
     "pushStyleColor", "popStyleColor", "pushStyleVar", "popStyleVar", "pushFont", "popFont",
     "pushDisabled", "popDisabled", "modalDialog",
   },
@@ -79,7 +80,7 @@ function runtime.new(environment, options)
   webCapabilities.followsRedirects = not webCapabilities.redirectSafe and field(options, "redirectPolicy") == "follow"
 
   local ui = field(environment, "ui")
-  for _, name in ipairs({ "StyleColor", "StyleVar", "Font", "WindowFlags", "InputTextFlags" }) do
+  for _, name in ipairs({ "StyleColor", "StyleVar", "Font", "WindowFlags", "InputTextFlags", "ImageFit" }) do
     local values = field(ui, name)
     adapter.capabilities.ui[name] = type(values) == "table"
     if adapter.capabilities.ui[name] then adapter.ui[name] = values end

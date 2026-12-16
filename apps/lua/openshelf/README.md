@@ -106,10 +106,9 @@ Without a digest, `url-<sha256 of URL>.png` stays valid for the same URL until t
 cache file is cleared. Failed lookups use the default icon for the session. Updating
 the supplied digest selects a new cache entry.
 
-Shelf icon requests use the source's exact HTTPS allowlist and the strict transport
-below. In CSP 4302's built-in transport, cache misses use the geometric fallback
-while redirect handling remains pending. Diagnostics show the failure category and
-may include the approved hostname. [CSP UI SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_ui.lua)
+Shelf icon requests use the source's exact HTTPS allowlist and the redirect policy
+below. Failed downloads use the geometric fallback. Diagnostics show the failure
+category and may include the approved hostname. [CSP UI SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_ui.lua)
 
 Use `mirrors.candidates(source, appOrUrl, list)` to inspect ordered candidates.
 `mirrors.new(adapter, options).fetchWithMirrors(source, appOrUrl, list, callback, request)`
@@ -124,27 +123,32 @@ The jsDelivr rule handles raw GitHub content pinned to a full commit SHA.
 
 ### Redirect policy
 
-The production adapter requires a no-follow transport. CSP build 4302's public
-`web.get` and `web.request` follow redirects internally. Their public options provide
-timeouts, headers-only requests, and TLS certificate controls. The response exposes
-`status`, `headers`, `body`, and `certificate`. The interface exposes neither a no-follow
-option nor a redirect callback. With the built-in transport, OpenShelf keeps the
-local manifest and last verified catalog usable and reports why live sync and
-downloads are unavailable.
+On 2026-12-16, the owner approved a P3b contract exception in item 254 for the
+public CSP Web transport. The companion opts into `redirectPolicy = "follow"` so
+catalog sync, mirror lists, plugin and self-update archives, and shelf icons can
+use the built-in transport. CSP build 4302's public Web API handles redirect hops
+internally and exposes no public no-follow option or per-hop callback.
+
+Before each initial request, OpenShelf requires HTTPS and an exact hostname match
+in the source allowlist. It rejects userinfo, ports, trailing dots, lookalike
+domains, and `api.github.com`. OpenShelf cannot verify the hosts visited after
+that initial URL. Each request using the exception emits a `redirect_follow`
+diagnostic with the approved initial hostname. P4 will verify live sync,
+downloads, icon rendering, and diagnostics in CSP.
 [CSP Web SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.lua)
 [CSP Web response type](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.d.lua)
 
-An injected transport that guarantees no redirects can set
-`environment.web.redirectSafe = true` before calling `csp_adapter.new(environment)`
-or `runtime.new(environment)`. Check `adapter.capabilities.web.redirectSafe` and
-`get` or `request`. OpenShelf checks HTTPS, the exact source host allowlist, and
-the `api.github.com` block before each request. A 3xx response fails that candidate
-without requesting the redirect target. The explicit W2 `runtime.new` follow option
-remains available to injected callers and reports `redirect_follow` for each request.
+An injected no-follow transport can declare `environment.web.redirectSafe = true`
+after its behavior is verified. This takes precedence over `follow`. A 3xx then
+fails that candidate without requesting the redirect target.
+`csp_adapter.new(environment, { redirectPolicy = "strict" })` requires this verified
+capability before dispatching requests. Strict mode can replace the exception
+once a verified no-follow or redirect-controlled transport is available. Check
+`adapter.capabilities.web.redirectSafe` and `followsRedirects` for the active behavior.
 
 ### CSP installation engine
 
-Construct `csp_adapter.new(_G)` to use the public CSP APIs with the strict Web policy.
+Construct `csp_adapter.new(_G)` to use the public CSP APIs with the P3b Web policy above.
 The adapter resolves the AC root through `ac.getFolder(ac.FolderID.Root)`. Tests can
 inject another environment or supply `{ root = absoluteRoot, appDir = relativeAppDir }`.
 The default app directory is `apps/lua/openshelf`. Read `defaults.json` through

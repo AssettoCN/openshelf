@@ -16,8 +16,11 @@ function csp.new(environment, options)
   environment, options = environment or {}, options or {}
   local appDir = options.appDir or "apps/lua/openshelf"
   if path.normalize(appDir) ~= appDir then return nil, "invalid companion directory" end
-  -- The public CSP transport does not expose redirect control.
-  local adapter = runtime.new(environment)
+  local redirectPolicy = options.redirectPolicy
+  if redirectPolicy == nil then redirectPolicy = "follow" end
+  if redirectPolicy ~= "follow" and redirectPolicy ~= "strict" then return nil, "invalid CSP redirect policy" end
+  -- The P3b exception applies to the public CSP transport after initial URL validation.
+  local adapter = runtime.new(environment, { redirectPolicy = redirectPolicy })
   local fs = {}
   local ioCap = adapter.capabilities.io
   local folders = adapter.ac.FolderID
