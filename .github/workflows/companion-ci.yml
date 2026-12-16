@@ -1,0 +1,50 @@
+name: Companion CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Test and build the Lua companion
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit
+          python -m pip install jsonschema==4.23.0 pytest==8.3.4
+
+      - name: Run LuaJIT offline tests
+        run: luajit tests/lua/run.lua
+
+      - name: Run contract validation and tests
+        run: |
+          python contracts/validate.py
+          python -m pytest -q contracts/tests
+
+      - name: Build and verify companion ZIP
+        run: python scripts/build_companion.py
+
+      - name: Upload companion ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshelf-companion
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0

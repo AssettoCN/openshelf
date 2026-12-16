@@ -1,20 +1,13 @@
--- OpenShelf v1 Companion Skeleton
--- Minimal loadable CSP Lua app placeholder.
--- The full catalog sync, mirror download, and install engine lands in ASS-162.
+local csp = require("lib/csp_adapter")
+local controller = require("lib/controller")
+local ui = require("lib/ui")
+local backend = require("lib/ui_csp")
 
-local APP_VERSION = "1.0.0-alpha.1"
-local CONTRACT_VERSION = "1.0.0"
-local DEFAULT_REGISTRY_URL = "https://openshelf.acmods.cn/api/v1/index.json"
+local adapter, err = csp.new(_G)
+local app = controller.new(adapter, { initError = err })
+local render = ui.renderer(backend.new(adapter and adapter.ui or {}, vec2, rgbm))
 
 function script.windowMain(dt)
-  ui.header("OpenShelf Companion")
-  ui.text(string.format("Version: %s (Contract v%s)", APP_VERSION, CONTRACT_VERSION))
-  ui.separator()
-  ui.textWrapped(
-    "This is the minimal loadable OpenShelf v1 companion skeleton. "
-      .. "Catalog sync, CN-first mirror downloads, and archive installation "
-      .. "will be implemented in the upcoming companion engine milestone."
-  )
-  ui.offsetCursorY(8)
-  ui.textDisabled("Registry: " .. DEFAULT_REGISTRY_URL)
+  app.start()
+  render(app.state, app.actions)
 end

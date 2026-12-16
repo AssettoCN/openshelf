@@ -1,0 +1,260 @@
+local controller = require("lib/controller")
+local installFixture = require("fake_install")
+local fixture = require("fake_network")
+local json = require("lib/json")
+local ui = require("lib/ui")
+
+local radar, flashlight = "csp-radar", "csp-flashlight"
+local function noop() end
+
+local function harness(build)
+  local fake = { reads = {}, syncs = {}, operations = {}, seen = {} }
+  local source = fixture.source("official", 1)
+  local mirror = { id = "direct", name = "GitHub 直连", enabled = true, priority = 10, region = "GLOBAL",
+    mode = "direct", baseUrl = "https://github.com" }
+  local bundle = {
+    ["defaults.json"] = assert(json.encode({ defaultRegistry = source, defaultMirrors = { mirror } })),
+    ["companion-files.txt"] = "apps/lua/openshelf/companion-files.txt\napps/lua/openshelf/openshelf.lua\n",
+  }
+  local adapter = { csp = { status = build or "supported" }, storage = { read = function(filename)
+    fake.reads[#fake.reads + 1] = filename
+    return bundle[filename]
+  end } }
+  local route = { source = source, sourceId = source.id, mirrors = { mirror } }
+  local radarApp = { id = radar, name = "目录雷达", summary = "实时目录介绍", version = "1.2.0", tags = { "mit" } }
+  local lightApp = { id = flashlight, name = "目录手电筒", version = "2.0.0" }
+  fake.result = { apps = { radarApp, lightApp, { id = "openshelf", name = "伴侣", version = "9.0.0" } },
+    sources = { route }, bySource = { official = route }, diagnostics = {
+      { status = "redirect_follow", host = "official.example", sourceId = "private-id", message = "secret token" },
+    } }
+  fake.snapshot = { installed = { [flashlight] = { version = "1.0.0" } },
+    updates = { [flashlight] = "2.0.0" }, progress = {} }
+  local installEngine = {}
+  installEngine.setCatalog = function(result)
+    fake.engineCatalog = result
+    fake.onState(fake.snapshot)
+  end
+  installEngine.snapshot = function() return fake.snapshot end
+  installEngine.isProtected = function(app) return app.id == "openshelf" end
+  installEngine.selfUpdateOffer = function() return fake.offer end
+  for _, name in ipairs({ "install", "update", "updateAll", "uninstall" }) do
+    installEngine[name] = function(id, done)
+      fake.operations[#fake.operations + 1] = { action = name, argument = id, done = done }
+    end
+  end
+  installEngine.cancel = function(id)
+    fake.operations[#fake.operations + 1] = { action = "cancel", argument = id }
+    return true
+  end
+  installEngine.selfUpdate = function(done)
+    fake.operations[#fake.operations + 1] = { action = "selfUpdate", done = done }
+  end
+  fake.app = controller.new(adapter, {
+    newCatalog = function(found, defaults)
+      fake.catalogAdapter, fake.defaults = found, defaults
+      return { sync = function(sources, done) fake.syncs[#fake.syncs + 1] = { sources = sources, done = done } end }
+    end,
+    newEngine = function(_, _, options)
+      fake.onState, fake.inventory = options.onState, options.companionFiles
+      return installEngine
+    end,
+  })
+  local draw = ui.renderer({
+    panel = function(fn) fn() end, card = function(_, _, fn) fn() end,
+    text = function(label) fake.seen[label] = true end, title = function(label) fake.seen[label] = true end,
+    brand = noop, badges = noop, line = noop, progress = noop, input = function(_, _, value) return value end,
+    buttons = function(controls)
+      for _, control in ipairs(controls) do
+        fake.seen[control.id] = control.label
+        if control.id == fake.click then return control end
+      end
+    end,
+  })
+  function fake.render(clicked)
+    fake.seen, fake.click = {}, clicked
+    draw(fake.app.state, fake.app.actions)
+    return fake.seen
+  end
+  return fake
+end
+
+return {
+  catalogToInstallerThroughTheUi = function(t)
+    local fake = installFixture.new()
+    local options = { defaultRegistry = fake.source, defaultMirrors = fake.mirrors }
+    local root = "apps/lua/csp-radar/"
+    local raw = fixture.app(radar)
+    local archive = fake.zip(installFixture.runnable(raw, {}))
+    fake.serveArchive(raw, archive)
+    fake.routes[fake.source.url] = { body = assert(json.encode(fixture.index(fake.source, { raw }))), delay = true }
+    fake.files["defaults.json"] = assert(json.encode(options))
+    fake.files["companion-files.txt"] = "apps/lua/openshelf/companion-files.txt\napps/lua/openshelf/openshelf.lua\n"
+    local app = controller.new(fake.adapter)
+    app.start()
+    t.equal(app.state.catalogStatus, "loading")
+    t.equal(#app.state.items, 0)
+    fake.release()
+    t.equal(app.state.catalogStatus, "ready")
+    t.equal(app.state.items[1].id, radar)
+    t.equal(app.state.installed[radar], nil)
+    app.actions.install(radar)
+    t.equal(fake.bytes(root .. "csp-radar.lua"), "function script.windowMain() end")
+    t.equal(app.state.installed[radar].version, raw.version)
+    t.equal(app.state.feedback.text, "插件已安装。")
+    t.equal(installFixture.count(fake, "noticeNewApp", radar), 1)
+  end,
+
+  initialSyncMapsStateAndKeepsUiChoices = function(t)
+    local fake = harness()
+    local state = fake.app.state
+    t.equal(#state.items, 0)
+    t.equal(state.installed[flashlight].version, "1.0.0")
+    t.equal(state.installed[radar], nil)
+    t.equal(#fake.syncs, 0)
+    t.equal(fake.inventory[1], "apps/lua/openshelf/companion-files.txt")
+    fake.app.start()
+    fake.app.start()
+    t.equal(#fake.syncs, 1)
+    t.equal(fake.syncs[1].sources, nil)
+    t.equal(state.connection, "syncing")
+    t.equal(state.catalogStatus, "loading")
+    fake.app.actions.setTab("installed")
+    fake.app.actions.setQuery("保留输入")
+    fake.app.actions.toggleAdvanced()
+    fake.syncs[1].done(fake.result)
+    t.equal(fake.app.state, state)
+    t.equal(state.tab, "installed")
+    t.equal(state.query, "保留输入")
+    t.equal(state.advancedOpen, true)
+    t.equal(state.connection, "online")
+    t.equal(state.catalogStatus, "ready")
+    t.equal(#state.items, 2)
+    t.equal(state.items[1].icon, "radar")
+    t.equal(state.items[2].icon, "flashlight")
+    t.equal(state.items[1].summary, "实时目录介绍")
+    t.equal(state.items[1].tags[1], "mit")
+    t.equal(state.installed[flashlight].name, "目录手电筒")
+    t.equal(state.source.url, "https://official.example/index.json")
+    t.equal(state.source.hostAllowlist[2], "github.com")
+    t.equal(state.mirrors[1].name, "GitHub 直连")
+    t.equal(state.diagnostics[1], "official.example · 重定向由 CSP 跟随，仅校验初始网址。")
+    t.equal(state.diagnostics[1]:find("secret", 1, true), nil)
+  end,
+
+  hooksPublishRealProgressAndOperationOutcomes = function(t)
+    local fake = harness()
+    local actions, state = fake.app.actions, fake.app.state
+    fake.app.start()
+    fake.syncs[1].done(fake.result)
+    actions.install(radar)
+    t.equal(fake.operations[1].action, "install")
+    t.equal(fake.operations[1].argument, radar)
+    fake.snapshot.progress[radar] = { stage = "downloading", fraction = 0.35, cancellable = true }
+    fake.onState(fake.snapshot)
+    t.equal(state.progress[radar].label, "下载中")
+    t.equal(state.progress[radar].fraction, 0.35)
+    actions.cancelUpdate(radar)
+    t.equal(fake.operations[2].action, "cancel")
+    t.equal(fake.operations[2].argument, radar)
+    fake.operations[1].done(nil, "cancelled")
+    t.equal(state.feedback.text, "操作已取消。")
+    fake.snapshot.progress[radar] = nil
+    fake.onState(fake.snapshot)
+    actions.startUpdate(flashlight)
+    t.equal(fake.operations[3].action, "update")
+    fake.operations[3].done(nil, "target app is running")
+    t.equal(state.feedback.text, "请先关闭目标插件。")
+    actions.updateAll()
+    t.equal(fake.operations[4].action, "updateAll")
+    t.equal(fake.operations[4].argument[1], flashlight)
+    fake.operations[4].done({ succeeded = {}, failed = {}, skipped = { { id = flashlight } } })
+    t.equal(state.feedback.text, "全部更新 · 成功 0 · 失败 0 · 跳过 1")
+    actions.requestUninstall(flashlight)
+    t.equal(#fake.operations, 4)
+    actions.confirmUninstall()
+    t.equal(fake.operations[5].action, "uninstall")
+    fake.snapshot.installed[flashlight], fake.snapshot.updates[flashlight] = nil, nil
+    fake.onState(fake.snapshot)
+    fake.operations[5].done({ status = "uninstalled" })
+    t.equal(state.installed[flashlight], nil)
+    t.equal(state.feedback.text, "插件已卸载。")
+  end,
+
+  selfUpdateOfferRendersAndDispatchesOnce = function(t)
+    local fake = harness()
+    local state = fake.app.state
+    t.equal(fake.render()["update-companion"], nil)
+    fake.offer = { version = "1.1.0" }
+    fake.app.start()
+    fake.syncs[1].done(fake.result)
+    t.equal(fake.render()["伴侣有新版本 v1.1.0"], true)
+    t.equal(fake.render("update-companion")["update-companion"], "更新伴侣")
+    t.equal(fake.operations[1].action, "selfUpdate")
+    fake.render("update-companion")
+    t.equal(#fake.operations, 1)
+    fake.snapshot.progress.openshelf = { stage = "verifying", fraction = 0.4, cancellable = true }
+    fake.onState(fake.snapshot)
+    t.equal(state.selfUpdate.progress.label, "校验中")
+    t.equal(fake.render("cancel-companion")["cancel-companion"], "取消下载")
+    t.equal(fake.operations[2].argument, "openshelf")
+    fake.operations[1].done(nil, "archive SHA-256 mismatch")
+    t.equal(state.feedback.text, "压缩包校验失败。")
+    t.equal(fake.render()["update-companion"], "更新伴侣")
+    fake.app.actions.startSelfUpdate()
+    fake.offer = nil
+    fake.operations[3].done({ status = "self_updated" })
+    t.equal(fake.render()["update-companion"], nil)
+  end,
+
+  staleFailureRetryAndOldBuild = function(t)
+    local fake = harness()
+    fake.offer = { version = "1.1.0" }
+    fake.app.start()
+    fake.result.stale = true
+    fake.syncs[1].done(fake.result)
+    t.equal(fake.app.state.connection, "offline")
+    t.equal(fake.app.state.catalogStatus, "ready")
+    t.equal(fake.app.state.catalogStale, true)
+    t.equal(#fake.app.state.items, 2)
+    t.equal(fake.render()["正在显示上次同步的目录。"], true)
+    t.equal(fake.render()["update-companion"], nil)
+    fake.render("retry-stale")
+    t.equal(#fake.syncs, 2)
+    fake.syncs[2].done(nil, "network timeout", { diagnostics = {} })
+    t.equal(fake.app.state.catalogStatus, "error")
+    t.equal(#fake.app.state.items, 0)
+    t.equal(fake.app.state.installed[flashlight].version, "1.0.0")
+    fake.render("retry-catalog")
+    t.equal(#fake.syncs, 3)
+
+    local older = harness("below_baseline")
+    older.app.start()
+    t.equal(#older.syncs, 0)
+    t.equal(older.app.state.installed, nil)
+    t.equal(older.render()["请将 CSP 升级至 0.3.1 build 4302 或更新版本。"], true)
+  end,
+
+  advancedHooksUseRealSourcesAndMirrorRoutes = function(t)
+    local fake = harness()
+    local actions, state = fake.app.actions, fake.app.state
+    fake.app.start()
+    fake.syncs[1].done(fake.result)
+    actions.setMirrorEnabled("direct", false)
+    t.equal(state.mirrors[1].enabled, false)
+    t.equal(#fake.engineCatalog.bySource.official.mirrors, 0)
+    actions.setMirrorEnabled("direct", true)
+    t.equal(#fake.engineCatalog.bySource.official.mirrors, 1)
+    actions.openSourceEditor()
+    actions.setSourceDraft("https://official.example@evil.example/index.json")
+    actions.addSource()
+    t.equal(#fake.syncs, 1)
+    actions.setSourceDraft("https://custom.example/index.json")
+    actions.addSource()
+    t.equal(#fake.syncs, 2)
+    t.equal(fake.syncs[2].sources[2].hostAllowlist[1], "custom.example")
+    t.equal(state.sourceDraft, nil)
+    t.equal(state.sources[2].url, "https://custom.example/index.json")
+    fake.syncs[1].done(nil, "expired callback")
+    t.equal(state.catalogStatus, "loading")
+  end,
+}
