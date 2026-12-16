@@ -164,6 +164,31 @@ local function makeSha256(bitops)
   end
 end
 
+local function makeCrc32(bitops)
+  local band, bxor, rshift = bitops.band, bitops.bxor, bitops.rshift
+  local lookup = {}
+  for byte = 0, 255 do
+    local crc = byte
+    for _ = 1, 8 do
+      local remainder = band(crc, 1)
+      crc = rshift(crc, 1)
+      if remainder ~= 0 then crc = bxor(crc, 0xedb88320) end
+    end
+    lookup[byte] = crc
+  end
+  -- Return an unsigned CRC-32, optionally over an inclusive byte range.
+  return function(bytes, first, last)
+    if type(bytes) ~= "string" then return nil, "CRC-32 input must be a byte string" end
+    local crc = 0xffffffff
+    for i = first or 1, last or #bytes do
+      local index = band(bxor(crc, bytes:byte(i)), 255)
+      crc = bxor(rshift(crc, 8), lookup[index])
+    end
+    return bxor(crc, 0xffffffff) % wordSize
+  end
+end
+
+hash.pure.crc32 = makeCrc32(arithmetic)
 hash.pure.md5 = makeMd5(arithmetic)
 hash.pure.sha256 = makeSha256(arithmetic)
 
@@ -174,5 +199,6 @@ local hasBit = type(bitops) == "table" and type(bitops.band) == "function" and t
   and type(bitops.ror) == "function" and type(bitops.rshift) == "function"
 hash.md5 = hasBit and makeMd5(bitops) or hash.pure.md5
 hash.sha256 = hasBit and makeSha256(bitops) or hash.pure.sha256
+hash.crc32 = hasBit and makeCrc32(bitops) or hash.pure.crc32
 
 return hash

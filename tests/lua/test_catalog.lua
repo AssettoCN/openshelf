@@ -116,6 +116,58 @@ return {
     t.reject("invalid license", parse())
   end,
 
+  selfUpdateIgnoresUnknownFieldsAndKeepsVersionGate = function(t)
+    local source, fake = fixture.source("primary", 1, true), fixture.new()
+    local client = catalog.new(fake.adapter)
+    local payload = fixture.index(source, { fixture.app("example"), fixture.app("other") })
+    local meta = payload["$meta"]
+    local descriptor = {
+      enabled = false, version = "2.0.0", min_version = "1.0.0", size = 512,
+      download_url = "https://github.com/example/openshelf.zip", whole_sha256 = string.rep("0", 64),
+      published_at = fixture.generatedAt, futureOption = { true },
+    }
+    meta.selfUpdate = descriptor
+    local function encode() return assert(json.encode(payload)) end
+    for _, version in ipairs({ "1.1.0", "1.2.0", "1.50.0" }) do
+      meta.schemaVersion = version
+      local bytes = encode()
+      local fingerprint = fixture.fingerprint(bytes)
+      fingerprint.schemaVersion = version
+      fake.routes[source.url] = { body = bytes }
+      fake.routes[source.md5Url] = { body = assert(json.encode(fingerprint)) }
+      local result, err = sync(client, { source })
+      assert(result, err)
+      t.equal(#result.apps, 2)
+      t.equal(result.apps[1].id, "example")
+      t.equal(result.apps[2].id, "other")
+      local update = result.bySource[source.id].index["$meta"].selfUpdate
+      for key, value in pairs(descriptor) do
+        if key ~= "futureOption" then t.equal(update[key], value) end
+      end
+      t.equal(update.futureOption, nil)
+      local cached = assert(sync(client, { source }))
+      t.equal(cached.fromCache, true)
+      t.equal(cached.bySource[source.id].index["$meta"].selfUpdate.futureOption, nil)
+    end
+    for _, version in ipairs({ "1.0.0", "1.0.9" }) do
+      meta.schemaVersion = version
+      t.reject("invalid selfUpdate", index.decode(encode()))
+    end
+    meta.schemaVersion = "1.2.0"
+    for _, case in ipairs({
+      { "enabled" }, { "enabled", "false" }, { "version" }, { "version", "v2" },
+      { "download_url", "http://github.com/example/openshelf.zip" }, { "whole_sha256", "0" },
+      { "size", 0 }, { "min_version", "bad" }, { "published_at", "yesterday" },
+    }) do
+      local key, previous = case[1], descriptor[case[1]]
+      descriptor[key] = case[2]
+      t.reject("invalid selfUpdate", index.decode(encode()))
+      descriptor[key] = previous
+    end
+    meta.selfUpdate = json.array({ true })
+    t.reject("invalid selfUpdate", index.decode(encode()))
+  end,
+
   sourceArchiveMustPinDeclaredRepoAndRef = function(t)
     local app = fixture.app("demo")
     app.packaging, app.tag = "source_zip", "v1.0.0"

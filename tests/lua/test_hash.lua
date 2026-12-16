@@ -2,6 +2,14 @@ local hash = require("lib/hash")
 local json = require("lib/json")
 
 return {
+  crc32StandardVectorAndByteRange = function(t)
+    for _, crc32 in ipairs({ hash.crc32, hash.pure.crc32 }) do
+      t.equal(crc32("123456789"), 0xcbf43926)
+      t.equal(crc32("prefix123456789tail", 7, 15), 0xcbf43926)
+      t.equal(crc32(""), 0)
+    end
+  end,
+
   standardAndBinaryVectors = function(t)
     local vectors = {
       { "", "d41d8cd98f00b204e9800998ecf8427e", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },

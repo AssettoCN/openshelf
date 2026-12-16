@@ -47,6 +47,20 @@ local function testPng(t)
   return t.read("apps/lua/openshelf/icon.png")
 end
 
+local function uint32(value)
+  return string.char(math.floor(value / 16777216) % 256, math.floor(value / 65536) % 256,
+    math.floor(value / 256) % 256, value % 256)
+end
+
+local function pngChunk(kind, data)
+  local contents = kind .. data
+  return uint32(#data) .. contents .. uint32(hash.crc32(contents))
+end
+
+local function revisedPng(png)
+  return png:sub(1, -13) .. pngChunk("tEXt", "Title\0Revised icon") .. png:sub(-12)
+end
+
 return {
   installedCardsUseOnlyManifestTarget = function(t)
     local fake = fixture.new()
@@ -182,7 +196,7 @@ return {
     t.equal(#fake.requests, 2)
     t.equal(fake.bytes(file), png)
 
-    local revised = png .. "revised content"
+    local revised = revisedPng(png)
     local revisedDigest = hash.sha256(revised)
     local revisedFile = cache .. revisedDigest .. ".png"
     fake.routes[url] = { body = revised }
@@ -201,7 +215,7 @@ return {
     t.equal(seen[#seen], "icon_disallowed")
     t.equal(#fake.requests, 3)
 
-    fake.put(file, png .. "invalid checksum")
+    fake.put(file, revised)
     local corruptCache = icons.new(fake.adapter, function(event) seen[#seen + 1] = event.status end)
     t.equal(corruptCache.catalogIcon(fake.source, url, expected), nil)
     t.equal(seen[#seen - 1], "icon_hash")
@@ -214,7 +228,27 @@ return {
     local png = testPng(t)
     local expected = hash.sha256(png)
     local file = cache .. expected .. ".png"
-    for _, case in ipairs({ { "not a PNG", "icon_format" }, { png .. "bad digest", "icon_hash" } }) do
+    local header, chunks, trailer = png:sub(1, 33), png:sub(34, -13), png:sub(-12)
+    local changedCrc = png:sub(1, -2) .. string.char((png:byte(-1) + 1) % 256)
+    local textChunk = pngChunk("tEXt", "Title\0Split chunks")
+    for _, case in ipairs({
+      { "not a PNG", "icon_format" },
+      { png:sub(1, 33), "icon_format" },
+      { png:sub(1, 40), "icon_format" },
+      { png:sub(1, 45), "icon_format" },
+      { header .. chunks, "icon_format" }, -- Missing IEND
+      { changedCrc, "icon_format" },
+      { png .. "tail", "icon_format" },
+      { header .. chunks:sub(1, -9), "icon_format" }, -- Truncated IDAT payload
+      { header .. chunks:sub(1, -5) .. trailer, "icon_format" }, -- Missing IDAT CRC
+      { header .. uint32(0xffffffff) .. chunks:sub(5) .. trailer, "icon_format" },
+      { header .. trailer, "icon_format" }, -- Missing IDAT
+      { header .. chunks .. pngChunk("IEND", "bad trailer"), "icon_format" },
+      { header .. header:sub(9) .. chunks .. trailer, "icon_format" },
+      { header .. chunks .. pngChunk("PLTE", "\0\0\0") .. trailer, "icon_format" },
+      { header .. chunks .. textChunk .. pngChunk("IDAT", "") .. trailer, "icon_format" },
+      { revisedPng(png), "icon_hash" },
+    }) do
       local fake, diagnostics = fixture.new(), {}
       fake.put(file, case[1])
       fake.routes[url] = { body = png, delay = true }
@@ -235,6 +269,23 @@ return {
       t.equal(status, "cache")
       t.equal(#fake.requests, 1)
     end
+  end,
+
+  validatesCompletePngOnDownloadWithoutADigest = function(t)
+    local fake, png = fixture.new(), testPng(t)
+    local client = icons.new(fake.adapter)
+    local invalidUrl = "https://github.com/example/incomplete.png"
+    fake.routes[invalidUrl] = { body = png:sub(1, 45) }
+    local image, status = client.catalogIcon(fake.source, invalidUrl)
+    t.equal(image, nil)
+    t.equal(status, "fallback")
+    t.equal(fake.bytes(cache .. "url-" .. hash.sha256(invalidUrl) .. ".png"), nil)
+
+    local extraIdat = png:sub(1, -13) .. pngChunk("IDAT", "") .. png:sub(-12)
+    fake.routes[url] = { body = extraIdat }
+    local file = cache .. "url-" .. hash.sha256(url) .. ".png"
+    t.equal(client.catalogIcon(fake.source, url), file)
+    t.equal(fake.bytes(file), extraIdat)
   end,
 
   cacheDeletionFailureFallsBackAndNextClientCanRecover = function(t)

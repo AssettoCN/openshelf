@@ -74,9 +74,10 @@ list in `result.bySource`. The lowest priority number wins duplicate IDs, and st
 snapshots are used when every enabled source fails. `client.cancel()` and a new
 `client.sync(...)` both discard older callbacks.
 
-The Lua reader skips unknown optional keys in v1 catalog objects, metadata, app
-entries, and their security reviews. It validates recognized keys, including
-security findings, and discards wire values for the internal `_sourceId`.
+The Lua reader skips unknown optional keys in v1 catalog objects, metadata,
+self-update descriptors, app entries, and their security reviews. It validates
+recognized keys, including security findings, and discards wire values for
+the internal `_sourceId`.
 
 Source archives must pin the declared GitHub repository and exact tag or 40-character
 commit. Accepted forms are GitHub `/archive/refs/tags/<tag>.zip` and
@@ -104,15 +105,18 @@ most two concurrent GETs, with one in flight per URL. Paths are scoped through t
 filesystem adapter. The persistent cache lives under `cache/icons/` inside the
 companion. SHA-256 entries use `<digest>.png` and are checked on read and download.
 Without a digest, `url-<sha256 of URL>.png` stays valid for the same URL until the
-cache file is cleared. A cache file with invalid PNG data or a mismatched digest
-is deleted before a fresh fetch. Failed cache deletion or download uses the default
-icon for the session. Updating the supplied digest selects a new cache entry.
+cache file is cleared. Downloads and cache reads check PNG chunk boundaries,
+critical chunk order, and CRCs. A truncated PNG or mismatched digest invalidates
+the cache file before a fresh fetch. Failed cache deletion or download uses the
+default icon for the session. Updating the supplied digest selects a new cache entry.
 
-The catalog can carry a syntactically valid HTTPS icon URL with an explicit port.
-Shelf icon requests use the source's exact HTTPS allowlist and the redirect policy
-below, which rejects explicit ports. An icon that cannot be fetched uses the
-geometric fallback while the catalog remains usable. Diagnostics show the failure
-category and may include the approved hostname. [CSP UI SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_ui.lua)
+Published catalogs must omit explicit ports from `icon_url` under the ASS-170
+contract. The companion can read legacy or third-party catalogs with a
+syntactically valid HTTPS icon URL that includes a port. Shelf icon requests
+still require the source's exact HTTPS allowlist and follow the redirect policy
+below. An explicit port triggers the geometric fallback without dispatching a
+request, and catalog sync continues. Diagnostics show the failure category and
+may include the approved hostname. [App icon contract](https://github.com/AssettoCN/openshelf/blob/0963e61103df6502927d56f759601e58c4b8238f/docs/contract-v1.md#app-icons) · [CSP UI SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_ui.lua)
 
 Use `mirrors.candidates(source, appOrUrl, list)` to inspect ordered candidates.
 `mirrors.new(adapter, options).fetchWithMirrors(source, appOrUrl, list, callback, request)`

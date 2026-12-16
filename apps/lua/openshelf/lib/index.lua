@@ -157,8 +157,12 @@ function index.decode(bytes)
   if not schema.dateTime(meta.generatedAt) then return nil, "invalid index generatedAt" end
   if not registry.host(meta.source) then return nil, "invalid index source URL" end
   if meta.rulesVersion ~= nil and not semver.parse(meta.rulesVersion) then return nil, "invalid index rulesVersion" end
-  if meta.selfUpdate ~= nil and (version.minor == "0" or not validUpdate(meta.selfUpdate)) then
-    return nil, "invalid selfUpdate metadata for index schemaVersion"
+  if meta.selfUpdate ~= nil then
+    local update = knownObject(meta.selfUpdate, updateFields)
+    if version.minor == "0" or not validUpdate(update) then
+      return nil, "invalid selfUpdate metadata for index schemaVersion"
+    end
+    meta.selfUpdate = update
   end
   if json.kind(data.apps) ~= "array" then return nil, "index apps must be an array" end
   if meta.count ~= #data.apps then return nil, "index count does not match apps" end

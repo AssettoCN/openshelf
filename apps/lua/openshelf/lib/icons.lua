@@ -8,19 +8,65 @@ local transaction = require("lib/transaction")
 
 local icons = {}
 local maxBytes, maxSide = 1024 * 1024, 1024
-local pngHeader = "\137PNG\r\n\26\n\0\0\0\13IHDR"
+local pngSignature = "\137PNG\r\n\26\n"
+local pngDepths = {
+  [0] = { [1] = true, [2] = true, [4] = true, [8] = true, [16] = true },
+  [2] = { [8] = true, [16] = true },
+  [3] = { [1] = true, [2] = true, [4] = true, [8] = true },
+  [4] = { [8] = true, [16] = true },
+  [6] = { [8] = true, [16] = true },
+}
 
 local function uint32(bytes, at)
   local a, b, c, d = bytes:byte(at, at + 3)
   return ((a * 256 + b) * 256 + c) * 256 + d
 end
 
-local function validPng(bytes)
-  if type(bytes) ~= "string" or #bytes < 45 or #bytes > maxBytes or bytes:sub(1, 16) ~= pngHeader then
-    return false
+local function imageHeader(bytes, at)
+  local width, height = uint32(bytes, at), uint32(bytes, at + 4)
+  if width == 0 or height == 0 or width > maxSide or height > maxSide then return nil end
+  local depth, color, compression, filter, interlace = bytes:byte(at + 8, at + 12)
+  local depths = pngDepths[color]
+  if depths and depths[depth] and compression == 0 and filter == 0 and interlace <= 1 then
+    return color, depth
   end
-  local width, height = uint32(bytes, 17), uint32(bytes, 21)
-  return width > 0 and height > 0 and width <= maxSide and height <= maxSide
+end
+
+local function validPng(bytes)
+  if type(bytes) ~= "string" or #bytes > maxBytes or bytes:sub(1, 8) ~= pngSignature then return false end
+  local size, offset = #bytes, 9
+  local color, depth, palette, hasData, dataEnded
+  local dataSize = 0
+  while offset + 11 <= size do
+    local length = uint32(bytes, offset)
+    local crcAt = offset + 8 + length
+    if crcAt + 3 > size then return false end
+    local kind = bytes:sub(offset + 4, offset + 7)
+    if not kind:match("^[A-Za-z]+$") or hash.crc32(bytes, offset + 4, crcAt - 1) ~= uint32(bytes, crcAt) then
+      return false
+    end
+    if offset == 9 then
+      if kind ~= "IHDR" or length ~= 13 then return false end
+      color, depth = imageHeader(bytes, offset + 8)
+      if not color then return false end
+    elseif kind == "PLTE" then
+      if palette or hasData or color == 0 or color == 4 or length < 3 or length > 768
+        or length % 3 ~= 0 or (color == 3 and length / 3 > 2 ^ depth) then return false end
+      palette = true
+    elseif kind == "IDAT" then
+      if dataEnded or (color == 3 and not palette) then return false end
+      hasData, dataSize = true, dataSize + length
+    elseif kind == "IEND" then
+      return dataSize > 0 and length == 0 and crcAt + 3 == size
+    elseif kind:match("^[a-z]") then
+      if hasData then dataEnded = true end
+    else
+      -- Reject duplicate IHDR and unknown critical chunks.
+      return false
+    end
+    offset = crcAt + 4
+  end
+  return false
 end
 
 local function matches(adapter, bytes, expected)
