@@ -1,5 +1,7 @@
+local archive = require("lib/archive")
 local catalog = require("lib/catalog")
 local fixture = require("fake_network")
+local hash = require("lib/hash")
 local json = require("lib/json")
 local mirrors = require("lib/mirrors")
 local net = require("lib/net")
@@ -23,11 +25,11 @@ local function event(events, status, id)
   end
 end
 
-local function fetch(client, source, url, values)
+local function fetch(client, source, url, values, request)
   local result, err, events
   client.fetchWithMirrors(source, url, values, function(body, failure, diagnostics)
     result, err, events = body, failure, diagnostics
-  end)
+  end, request)
   return result, err, events
 end
 
@@ -159,6 +161,36 @@ return {
     t.equal(result.mirrorId, "proxy")
     t.equal(assert(event(diagnostics, "failed", "ghfast")).message, "malformed HTTP response body")
     t.equal(event(diagnostics, "circuit_open", "ghfast"), nil)
+    fixture.assertSafe(t, fake)
+  end,
+
+  successfulHttpMustAlsoPassIntegrity = function(t)
+    local source, fake = fixture.source("primary", 1), fixture.new()
+    local app = fixture.app("example")
+    local good = "PK\3\4test archive"
+    app.size, app.whole_sha256 = #good, hash.sha256(good)
+    local first = "https://ghfast.top/" .. app.download_url
+    local second = "https://gh-proxy.com/" .. app.download_url
+    local values = list()
+    values[3].enabled, values[4].enabled = false, false
+    local client = assert(mirrors.new(fake.adapter))
+    local request = { validate = function(body) return archive.verify(fake.adapter, app, body) end }
+    fake.routes[first], fake.routes[second] = { status = 503 }, { body = good }
+    assert(fetch(client, source, app, values, request))
+    fake.routes[first] = { body = "error page" }
+    local result, err, diagnostics = fetch(client, source, app, values, request)
+    t.equal(err, nil)
+    t.equal(result.validated, app.whole_sha256)
+    t.equal(result.mirrorId, "proxy")
+    t.equal(assert(event(diagnostics, "failed", "ghfast")).httpStatus, 200)
+    t.equal(assert(event(diagnostics, "failed", "ghfast")).message, "archive size mismatch")
+    assert(event(diagnostics, "circuit_open", "ghfast"))
+    fake.time = fake.time + 300
+    fake.routes[second] = { body = string.rep("x", #good) }
+    result, err, diagnostics = fetch(client, source, app, values, request)
+    t.reject("archive SHA-256 mismatch", result, err)
+    t.equal(assert(event(diagnostics, "failed", "proxy")).message, "archive SHA-256 mismatch")
+    t.equal(event(diagnostics, "success"), nil)
     fixture.assertSafe(t, fake)
   end,
 

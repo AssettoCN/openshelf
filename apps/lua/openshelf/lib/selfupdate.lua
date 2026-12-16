@@ -7,6 +7,48 @@ local transaction = require("lib/transaction")
 
 local selfupdate = {}
 local sequence = 0
+local rootFiles = { ["LICENSE"] = true, ["README.md"] = true, ["companion-files.txt"] = true,
+  ["defaults.json"] = true, ["icon.png"] = true, ["manifest.ini"] = true, ["openshelf.lua"] = true }
+
+function selfupdate.inventory(bytes, appDir)
+  if type(bytes) ~= "string" then return nil end
+  local prefix, files = appDir .. "/", {}
+  local includesInventory = false
+  for filename in bytes:gmatch("[^\r\n]+") do
+    local relative = filename:sub(#prefix + 1)
+    if filename:sub(1, #prefix) ~= prefix or path.normalize(filename) ~= filename
+      or not (rootFiles[relative] or relative:match("^lib/[a-z_][a-z0-9_]*%.lua$")) then return nil end
+    if relative == "companion-files.txt" then includesInventory = true end
+    files[#files + 1] = filename
+  end
+  if includesInventory and path.checkUnique(files) then return files end
+end
+
+function selfupdate.validatePackage(fs, prepared, appDir)
+  local inventoryPath = appDir .. "/companion-files.txt"
+  local current, err = transaction.read(fs, inventoryPath)
+  if err then return nil, "companion inventory read failed: " .. err end
+  local trusted = selfupdate.inventory(current, appDir)
+  if not trusted then return nil, "current companion inventory is unavailable or invalid" end
+  local present = {}
+  for _, filename in ipairs(prepared.files) do present[filename] = true end
+  for name in pairs(rootFiles) do
+    if not present[appDir .. "/" .. name] then return nil, "self-update package is missing " .. name end
+  end
+  for _, filename in ipairs(trusted) do
+    if not present[filename] then return nil, "self-update package is missing " .. filename end
+  end
+  local packaged = selfupdate.inventory(prepared.read(inventoryPath), appDir)
+  if not packaged or #packaged ~= #prepared.files then return nil, "self-update inventory does not match archive" end
+  for _, filename in ipairs(packaged) do
+    if not present[filename] then return nil, "self-update inventory does not match archive" end
+    if not prepared.read(filename):find("%S") then return nil, "self-update package contains an empty file: " .. filename end
+  end
+  if not registry.decodeDefaults(prepared.read(appDir .. "/defaults.json")) then
+    return nil, "self-update package contains invalid defaults.json"
+  end
+  return true
+end
 
 function selfupdate.offer(route, current)
   local meta = route and route.index and route.index["$meta"]
@@ -47,9 +89,10 @@ end
 -- Keep a numbered backup/staging set outside the live app directory.
 function selfupdate.stage(fs, directory, job, manifestBytes)
   local files = {}
-  local function clean()
+  local backupCount = 0
+  local function clean(keepBackups)
     local errors = {}
-    for i = #files, 1, -1 do
+    for i = #files, keepBackups and backupCount + 1 or 1, -1 do
       local ok, err = transaction.call(fs, "delete", files[i])
       if ok ~= true then errors[#errors + 1] = err or "temporary file could not be removed" end
     end
@@ -85,6 +128,15 @@ function selfupdate.stage(fs, directory, job, manifestBytes)
   end
   local inventoryFile, err = stageFile("backup-index.txt", table.concat(inventory, "\n"))
   if not inventoryFile then return abort("self-update backup index failed: ", err) end
+
+  local added = {}
+  for _, item in ipairs(job.writes) do
+    if item.previous == nil then added[#added + 1] = item.name end
+  end
+  local addedFile
+  addedFile, err = stageFile("backup-added.txt", table.concat(added, "\n"))
+  if not addedFile then return abort("self-update backup index failed: ", err) end
+  backupCount = #files
 
   for i, item in ipairs(job.writes) do
     local filename

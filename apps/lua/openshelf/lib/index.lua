@@ -50,6 +50,31 @@ local function validLicense(value)
   return true
 end
 
+local function pinnedArchive(app, host, suffix)
+  if suffix:find("?", 1, true) then return false end
+  local repo, ref
+  if host == "github.com" then
+    repo, ref = suffix:match("^/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/archive/(.+)%.zip$")
+  elseif host == "codeload.github.com" then
+    repo, ref = suffix:match("^/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/zip/(.+)$")
+  end
+  if not repo or repo:lower() ~= app.repo:lower() then return false end
+  for name in repo:gmatch("[^/]+") do
+    if name == "." or name == ".." then return false end
+  end
+  if ref == app.commit then return true end
+  local tagRef = ref:match("^refs/tags/(.+)$")
+  if not tagRef then return false end
+  tagRef = tagRef:gsub("%%([0-9A-Fa-f][0-9A-Fa-f])", function(hex)
+    return string.char(tonumber(hex, 16))
+  end)
+  if tagRef ~= app.tag or tagRef:find("[%%?#%c]") then return false end
+  for segment in (tagRef .. "/"):gmatch("(.-)/") do
+    if segment == "" or segment == "." or segment == ".." then return false end
+  end
+  return true
+end
+
 function index.validateApp(app)
   local ok, err = schema.object(app, appFields)
   if not ok then return nil, err end
@@ -70,7 +95,8 @@ function index.validateApp(app)
   if type(app.repo) ~= "string" or not app.repo:match("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") then
     return nil, "invalid repo"
   end
-  if not registry.host(app.download_url) then return nil, "invalid download_url" end
+  local downloadHost, downloadPath = registry.host(app.download_url)
+  if not downloadHost then return nil, "invalid download_url" end
   if app.tag ~= nil and (not schema.text(app.tag, 1, 128) or app.tag:find("[%s%z~^:?*%[%]\\]")) then
     return nil, "invalid tag"
   end
@@ -80,6 +106,9 @@ function index.validateApp(app)
   end
   if app.packaging == "source_zip" then
     if not app.tag and not app.commit then return nil, "source_zip requires a tag or commit" end
+    if not pinnedArchive(app, downloadHost, downloadPath) then
+      return nil, "source_zip download_url must pin the declared GitHub repo and tag or commit"
+    end
   elseif app.packaging ~= "release_zip" then
     return nil, "invalid packaging"
   end

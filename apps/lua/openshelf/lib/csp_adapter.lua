@@ -16,7 +16,8 @@ function csp.new(environment, options)
   environment, options = environment or {}, options or {}
   local appDir = options.appDir or "apps/lua/openshelf"
   if path.normalize(appDir) ~= appDir then return nil, "invalid companion directory" end
-  local adapter = runtime.new(environment, { redirectPolicy = "follow" })
+  -- The public CSP transport does not expose redirect control.
+  local adapter = runtime.new(environment)
   local fs = {}
   local ioCap = adapter.capabilities.io
   local folders = adapter.ac.FolderID

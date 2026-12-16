@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = Path("apps/lua/openshelf")
 APP_PREFIX = APP.as_posix()
 INVENTORY = "companion-files.txt"
-REQUIRED = {"README.md", INVENTORY, "defaults.json", "icon.png", "manifest.ini", "openshelf.lua"}
+REQUIRED = {"LICENSE", "README.md", INVENTORY, "defaults.json", "icon.png", "manifest.ini", "openshelf.lua"}
 LIB_NAME = re.compile(r"[a-z_][a-z0-9_]*\.lua")
 ENTRY_NAME = re.compile(
     re.escape(APP_PREFIX) + r"/(?:lib/[a-z_][a-z0-9_]*\.lua|[A-Za-z0-9][A-Za-z0-9_.-]*)"
@@ -71,7 +71,7 @@ def archive_bytes(app: Path, names: list[str]) -> bytes:
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
             entry.external_attr = (stat.S_IFREG | 0o644) << 16
-            archive.writestr(entry, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            archive.writestr(entry, source.read_bytes(), compress_type=zipfile.ZIP_STORED)
     with zipfile.ZipFile(buffer) as archive:
         if archive.namelist() != names or archive.testzip() is not None:
             raise ValueError("companion ZIP failed inventory or integrity verification")
@@ -85,6 +85,8 @@ def main() -> int:
     app = ROOT / APP
     try:
         version = read_version(app)
+        if (app / "LICENSE").read_bytes() != (ROOT / "LICENSE").read_bytes():
+            raise ValueError("companion LICENSE differs from the repository LICENSE")
         names = read_inventory(app)
         data = archive_bytes(app, names)
         args.output_dir.mkdir(parents=True, exist_ok=True)

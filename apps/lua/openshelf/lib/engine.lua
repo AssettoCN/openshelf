@@ -24,6 +24,16 @@ local function validateApp(app)
   return true
 end
 
+local function updateEligible(app, old)
+  if old and app._sourceId ~= old.source then
+    return nil, "installed app updates require its original source"
+  end
+  if not old or semver.isNewer(app.version, old.version) ~= true then
+    return nil, "no newer installed-app update is available"
+  end
+  return true
+end
+
 function engine.new(adapter, defaults, options)
   defaults, options = defaults or {}, options or {}
   local fs = adapter.fs
@@ -109,7 +119,7 @@ function engine.new(adapter, defaults, options)
       for _, app in ipairs(catalog and catalog.apps or {}) do
         local old = installed[app.id]
         local eligible = old and not client.isProtected(app) and not client.isProtected(old)
-          and app.security and app.security.status ~= "deny" and semver.isNewer(app.version, old.version) == true
+          and app.security and app.security.status ~= "deny" and updateEligible(app, old)
         if eligible then updates[app.id] = app.version end
         status[app.id] = eligible and "update_available" or (old and "installed" or "not_installed")
       end
@@ -235,32 +245,30 @@ function engine.new(adapter, defaults, options)
         or offer.size ~= app.size or offer.whole_sha256 ~= app.whole_sha256 then
         return finish(op, nil, "self-update offer changed during download")
       end
-      local mainKey = path.caseKey(appDir .. "/openshelf.lua")
-      local iniKey = path.caseKey(appDir .. "/manifest.ini")
-      local hasMain, hasIni = false, false
-      for _, filename in ipairs(prepared.files) do
-        local key = path.caseKey(filename)
-        local bytes = prepared.read(filename)
-        if key == mainKey then hasMain = #bytes > 0 end
-        if key == iniKey then hasIni = #bytes > 0 end
-      end
-      if not hasMain or not hasIni then return finish(op, nil, "self-update package is missing the companion entrypoint or manifest.ini") end
+      local complete
+      complete, failure = selfupdate.validatePackage(fs, prepared, appDir)
+      if not complete then return finish(op, nil, failure) end
     else
       if status == "installed" and old then return finish(op, nil, "app is already installed") end
-      if status == "updated" and (not old or semver.isNewer(app.version, old.version) ~= true) then
-        return finish(op, nil, "no newer installed-app update is available")
+      if status == "updated" then
+        local eligible, reason = updateEligible(app, old)
+        if not eligible then return finish(op, nil, reason) end
       end
       local ok
       ok, failure = running(archive.target(app.install_target), old ~= nil)
       if not ok then return finish(op, nil, failure) end
     end
+    local runnable
+    runnable, failure = archive.validateRunnable(prepared, app.install_target)
+    if not runnable then return finish(op, nil, failure) end
     local job
     job, failure = plan.install(fs, model, app, prepared, blocked, op.self and not old and adopt)
     if not job then return finish(op, nil, failure) end
     local now
     now, failure = timestamp()
     if not now then return finish(op, nil, failure) end
-    local record = { version = app.version, source = app._sourceId, packaging = app.packaging,
+    local record = { version = app.version, source = old and not op.self and old.source or app._sourceId,
+      packaging = app.packaging,
       installTarget = app.install_target, sha256 = prepared.sha256, installedAt = now, files = prepared.files }
     local ok
     ok, failure = manifest.upsert(model, app.id, record, now)
@@ -295,10 +303,11 @@ function engine.new(adapter, defaults, options)
     if cleanup and incomplete then
       failure = failure .. "; recovery files kept at " .. op.lock.directory
     elseif cleanup then
-      for _, cleanError in ipairs(cleanup()) do op.warnings[#op.warnings + 1] = cleanError end
+      for _, cleanError in ipairs(cleanup(ok)) do op.warnings[#op.warnings + 1] = cleanError end
     end
     if not ok then return finish(op, nil, failure) end
-    return finish(op, { id = op.id, status = status, record = model.apps[op.id] })
+    return finish(op, { id = op.id, status = status, record = model.apps[op.id],
+      backupPath = op.self and op.lock.directory or nil })
   end
 
   local function transfer(op, app, route, status)
@@ -343,9 +352,9 @@ function engine.new(adapter, defaults, options)
     local old = model.apps[id]
     if client.isProtected(old) then finish(op, nil, "companion installation target is protected"); return noop end
     if status == "installed" and old then finish(op, nil, "app is already installed"); return noop end
-    if status == "updated" and (not old or semver.isNewer(app.version, old.version) ~= true) then
-      finish(op, nil, "no newer installed-app update is available")
-      return noop
+    if status == "updated" then
+      ok, failure = updateEligible(app, old)
+      if not ok then finish(op, nil, failure); return noop end
     end
     ok, failure = running(archive.target(app.install_target), old ~= nil)
     if not ok then finish(op, nil, failure); return noop end
@@ -442,7 +451,10 @@ function engine.new(adapter, defaults, options)
         local runnable, reason
         if active[id] then reason = "operation already in progress"
         elseif client.isProtected(id) or client.isProtected(app) then reason = "companion is protected"
-        elseif not app or not snapshot.updates[id] then reason = "no newer installed-app update is available"
+        elseif not app then reason = "no newer installed-app update is available"
+        elseif not snapshot.updates[id] then
+          local _, eligibilityError = updateEligible(app, snapshot.installed[id])
+          reason = eligibilityError or "no eligible installed-app update is available"
         else runnable, reason = running(archive.target(app.install_target), true) end
         if not runnable then
           summary.skipped[#summary.skipped + 1] = { id = id, reason = reason }

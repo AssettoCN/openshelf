@@ -1,29 +1,40 @@
 local fixture = require("fake_install")
 local hash = require("lib/hash")
+local selfupdate = require("lib/selfupdate")
 
 local root = fixture.target .. "/"
 
-local function setup(tracked)
+local function setup(t, tracked)
   local fake = fixture.new()
+  local ini = fixture.appManifest()
+  local inventory = t.read(root .. "companion-files.txt")
+  local legacy = inventory:gsub(root .. "LICENSE\r?\n", "")
   fake.put(root .. "openshelf.lua", "old companion")
-  fake.put(root .. "manifest.ini", "[ABOUT]\nVERSION=1.0.0\n")
+  fake.put(root .. "manifest.ini", ini)
+  fake.put(root .. "companion-files.txt", legacy)
+  fake.put(root .. "lib/engine.lua", "old engine")
   fake.put(root .. "cache/current.json", "user cache")
+  local trusted = assert(selfupdate.inventory(legacy, fixture.target))
   if tracked then
-    fake.installed({ openshelf = fixture.record("openshelf", { root .. "openshelf.lua", root .. "manifest.ini" }) })
+    fake.installed({ openshelf = fixture.record("openshelf", trusted) })
   end
-  local zip = fake.zip({
-    [root .. "openshelf.lua"] = "new companion", [root .. "manifest.ini"] = "[ABOUT]\nVERSION=1.1.0\n",
-    [root .. "lib/new.lua"] = "new library",
-  })
+  local files = {}
+  for filename in inventory:gmatch("[^\r\n]+") do files[filename] = "release file" end
+  files[root .. "openshelf.lua"] = "new companion"
+  files[root .. "manifest.ini"] = fixture.appManifest("1.1.0")
+  files[root .. "defaults.json"] = t.read(root .. "defaults.json")
+  files[root .. "companion-files.txt"] = inventory .. root .. "lib/new.lua\n"
+  files[root .. "lib/new.lua"] = "new library"
+  local zip = fake.zip(files)
   local descriptor = { enabled = true, min_version = "1.0.0", version = "1.1.0", size = #zip,
     whole_sha256 = hash.sha256(zip), download_url = "https://github.com/AssettoCN/openshelf/releases/download/v1.1.0/openshelf.zip" }
   fake.routes[descriptor.download_url] = { body = zip }
-  return fake, descriptor
+  return fake, descriptor, files, trusted
 end
 
 return {
   descriptorGatesAndTrust = function(t)
-    local fake, descriptor = setup(true)
+    local fake, descriptor = setup(t, true)
     local function status(version)
       return assert(fixture.operation(fake.client({}, { currentVersion = version }, descriptor), "selfUpdate"))
     end
@@ -43,7 +54,8 @@ return {
   end,
 
   appliesStagedUpdateThenRestarts = function(t)
-    local fake, descriptor = setup(true)
+    local fake, descriptor = setup(t, true)
+    local previous = fake.bytes(fixture.manifestPath)
     local client = fake.client({}, nil, descriptor)
     local result = assert(fixture.operation(client, "selfUpdate"))
     t.equal(result.status, "self_updated")
@@ -64,25 +76,68 @@ return {
       if item.action == "restartApp" then restart = i; t.equal(item.path, nil) end
     end
     assert(acquired < backedUp and backedUp < staged and staged < committed and committed < released and released < restart)
-    for name in pairs(fake.disk) do assert(not name:find("apps/.openshelf-work/", 1, true)) end
+    t.equal(fake.bytes(result.backupPath .. "/backup-manifest.bin"), previous)
+    local index = assert(fake.bytes(result.backupPath .. "/backup-index.txt"))
+    for backup, name in index:gmatch("([^\t\r\n]+)\t([^\r\n]+)") do
+      if name == root .. "openshelf.lua" then t.equal(fake.bytes(backup), "old companion") end
+      if name == root .. "lib/engine.lua" then t.equal(fake.bytes(backup), "old engine") end
+    end
+    assert(index:find(root .. "openshelf.lua", 1, true))
+    assert(index:find(root .. "lib/engine.lua", 1, true))
+    assert(fake.bytes(result.backupPath .. "/backup-added.txt"):find(root .. "lib/new.lua", 1, true))
+    for name in pairs(fake.disk) do assert(not name:find(result.backupPath .. "/new-", 1, true)) end
   end,
 
   scalesToManuallyInstalledCompanionWithInventory = function(t)
-    local fake, descriptor = setup(false)
+    local fake, descriptor, _, trusted = setup(t, false)
     fake.adapter.capabilities.ac.restartApp = false
     local without = fake.client({}, nil, descriptor)
     t.reject("unowned file", fixture.operation(without, "selfUpdate"))
     t.equal(fake.bytes(fixture.lockPath), nil)
-    local options = { companionFiles = { root .. "openshelf.lua", root .. "manifest.ini" } }
+    local options = { companionFiles = trusted }
     local result = assert(fixture.operation(fake.client({}, options, descriptor), "selfUpdate"))
     t.equal(result.record.version, "1.1.0")
     t.equal(fake.bytes(root .. "openshelf.lua"), "new companion")
     t.equal(fake.bytes(root .. "cache/current.json"), "user cache")
     assert(result.warnings[1]:find("restart manually", 1, true))
+    assert(fake.bytes(result.backupPath .. "/backup-index.txt"))
+  end,
+
+  incompleteReleaseKeepsRunningFilesAndPreviousBackups = function(t)
+    local cases = {
+      { "defaults.json", nil, "missing defaults.json" },
+      { "lib/engine.lua", nil, "missing " .. root .. "lib/engine.lua" },
+      { "lib/ui.lua", "  \n", "empty file" },
+      { "icon.png", nil, "missing icon.png" },
+      { "defaults.json", "{}", "invalid defaults.json" },
+    }
+    for _, case in ipairs(cases) do
+      local fake, descriptor, files = setup(t, true)
+      local existingBackup = "apps/.openshelf-work/self-previous/backup-index.txt"
+      fake.put(existingBackup, "previous recovery")
+      local previous = fake.bytes(fixture.manifestPath)
+      files[root .. case[1]] = case[2]
+      if case[2] == nil then
+        local inventoryPath = root .. "companion-files.txt"
+        files[inventoryPath] = files[inventoryPath]:gsub(root .. case[1] .. "\r?\n", "")
+      end
+      local zip = fake.zip(files)
+      descriptor.size, descriptor.whole_sha256 = #zip, hash.sha256(zip)
+      fake.routes[descriptor.download_url].body = zip
+      t.reject(case[3], fixture.operation(fake.client({}, nil, descriptor), "selfUpdate"))
+      t.equal(fake.bytes(root .. "openshelf.lua"), "old companion")
+      t.equal(fake.bytes(root .. "lib/engine.lua"), "old engine")
+      t.equal(fake.bytes(fixture.manifestPath), previous)
+      t.equal(fake.bytes(existingBackup), "previous recovery")
+      t.equal(fake.bytes(fixture.lockPath), nil)
+      t.equal(fixture.count(fake, "exclusive"), 1)
+      t.equal(fixture.count(fake, "write"), 0)
+      t.equal(fixture.count(fake, "restartApp"), 0)
+    end
   end,
 
   lockIsExclusiveAndCancellationReleasesIt = function(t)
-    local fake, descriptor = setup(true)
+    local fake, descriptor = setup(t, true)
     local client, second = fake.client({}, nil, descriptor), fake.client({}, nil, descriptor)
     fake.routes[descriptor.download_url].delay = true
     local responses = 0
@@ -105,7 +160,7 @@ return {
   end,
 
   killSwitchChangeDuringDownloadPreventsWrites = function(t)
-    local fake, descriptor = setup(true)
+    local fake, descriptor = setup(t, true)
     local client = fake.client({}, nil, descriptor)
     fake.routes[descriptor.download_url].delay = true
     local failure
@@ -122,7 +177,7 @@ return {
   end,
 
   incompleteRollbackKeepsVerifiedBackups = function(t)
-    local fake, descriptor = setup(true)
+    local fake, descriptor = setup(t, true)
     fake.fail = function(action, filename, data)
       return action == "write" and (filename == root .. "manifest.ini"
         or (filename == root .. "openshelf.lua" and data == "old companion"))
@@ -142,7 +197,7 @@ return {
 
   integrityStagingAndCommitFailuresPreservePreviousVersion = function(t)
     for _, failure in ipairs({ "size", "sha", "target", "state", "incomplete", "backup", "stage", "write", "manifest" }) do
-      local fake, descriptor = setup(true)
+      local fake, descriptor = setup(t, true)
       local original = fake.bytes(fixture.manifestPath)
       if failure == "size" then descriptor.size = descriptor.size + 1
       elseif failure == "sha" then descriptor.whole_sha256 = string.rep("0", 64)

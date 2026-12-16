@@ -30,6 +30,33 @@ return {
     t.reject("count", index.decode('{"$meta":{"schemaVersion":"1.0.0","source":"https://a.example","generatedAt":"2026-01-01T00:00:00Z","phase":1,"count":1},"apps":[]}'))
   end,
 
+  sourceArchiveMustPinDeclaredRepoAndRef = function(t)
+    local app = fixture.app("demo")
+    app.packaging, app.tag = "source_zip", "v1.0.0"
+    local root = "https://github.com/" .. app.repo
+    for _, url in ipairs({
+      root .. "/archive/refs/heads/v1.0.0.zip", root .. "/archive/v1.0.0.zip",
+      root .. "/archive/refs/tags/v1.0.1.zip", root .. "/archive/refs/tags/v1.0.0.zip?ref=main",
+      "https://github.com/other/demo/archive/refs/tags/v1.0.0.zip",
+    }) do
+      app.download_url = url
+      t.reject("must pin", index.validateApp(app))
+    end
+    app.download_url = root .. "/archive/refs/tags/v1.0.0.zip"
+    assert(index.validateApp(app))
+    app.tag, app.download_url = "release/v1.0.0", root .. "/archive/refs/tags/release/v1.0.0.zip"
+    assert(index.validateApp(app))
+    app.tag, app.commit = nil, string.rep("a", 40)
+    app.download_url = root .. "/archive/" .. string.rep("b", 40) .. ".zip"
+    t.reject("must pin", index.validateApp(app))
+    app.download_url = root .. "/archive/" .. app.commit .. ".zip"
+    assert(index.validateApp(app))
+    app.download_url = "https://codeload.github.com/" .. app.repo .. "/zip/" .. app.commit
+    assert(index.validateApp(app))
+    app.packaging, app.download_url = "release_zip", fixture.app("demo").download_url
+    assert(index.validateApp(app))
+  end,
+
   md5HitAndChange = function(t)
     local fake = fixture.new()
     local client = catalog.new(fake.adapter)

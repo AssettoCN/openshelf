@@ -71,20 +71,36 @@ return {
     t.reject("unsafe app storage path", adapter.storage.writeAtomic("../file.ini", "escape"))
   end,
 
-  zipApisAndCspFollowMode = function(t)
+  zipApisAndCspRedirectPolicy = function(t)
     local env, fake = environment()
+    local requests = 0
+    local get = env.web.get
+    env.web.get = function(url, respond)
+      requests = requests + 1
+      get(url, respond)
+    end
     local adapter = assert(csp.new(env))
     local body = fake.zip({ ["bundle/main.lua"] = "archive data" })
     t.equal(adapter.fs.scanZip(body)[1], "bundle/main.lua")
     t.equal(adapter.fs.loadFromZip(body, "bundle/main.lua"), "archive data")
     t.reject("ZIP bytes", adapter.fs.loadFromZip("C:/outside.zip", "x"))
-    t.equal(adapter.capabilities.web.followsRedirects, true)
+    t.equal(adapter.capabilities.web.followsRedirects, false)
+    t.equal(adapter.capabilities.web.redirectSafe, false)
     local source = network.source("primary", 1)
-    local warning
-    net.get(adapter, source, source.url, function(bytes) t.equal(bytes, "response") end,
-      function(event) warning = event end)
-    t.equal(warning.status, "redirect_follow")
-    t.equal(warning.host, "primary.example")
+    net.get(adapter, source, source.url, function(bytes, err) t.reject("redirect policy", bytes, err) end)
+    t.equal(requests, 0)
+    env.web.redirectSafe = true
+    adapter = assert(csp.new(env))
+    t.equal(adapter.capabilities.web.redirectSafe, true)
+    net.get(adapter, source, source.url, function(bytes) t.equal(bytes, "response") end)
+    t.equal(requests, 1)
+    env.web.get = function(_, respond)
+      requests = requests + 1
+      respond(nil, { status = 302, headers = { location = "https://api.github.com/example" } })
+    end
+    adapter = assert(csp.new(env))
+    net.get(adapter, source, source.url, function(bytes, err) t.reject("HTTP 302", bytes, err) end)
+    t.equal(requests, 2)
   end,
 
   missingCapabilitiesAndReparsePointsRefuseSafely = function(t)

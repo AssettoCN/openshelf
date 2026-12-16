@@ -34,8 +34,11 @@ python scripts/build_companion.py
 
 The build reads `[ABOUT] VERSION` from `manifest.ini` and prints the ZIP size and SHA-256.
 The output is `dist/openshelf-<VERSION>.zip` with all files under `apps/lua/openshelf/`.
-The builder verifies the entries against `companion-files.txt` and writes them in sorted
-order with fixed timestamps. Extract the ZIP into the AC root so the manifest ends up at
+The builder verifies the entries against `companion-files.txt`, checks that the bundled MIT
+`LICENSE` matches the repository copy, and writes stored entries in sorted order with fixed
+timestamps and permissions. Stored entries make the ZIP independent of the platform's
+compression library. Compare the reported byte count and SHA-256 with the ZIP from the
+Companion CI artifact. Extract the ZIP into the AC root so the manifest ends up at
 `apps/lua/openshelf/manifest.ini`. The Companion CI workflow runs the same checks and
 publishes the ZIP as a workflow artifact.
 
@@ -70,42 +73,49 @@ list in `result.bySource`. The lowest priority number wins duplicate IDs, and st
 snapshots are used when every enabled source fails. `client.cancel()` and a new
 `client.sync(...)` both discard older callbacks.
 
+Source archives must pin the declared GitHub repository and exact tag or 40-character
+commit. Accepted forms are GitHub `/archive/refs/tags/<tag>.zip` and
+`/archive/<commit>.zip`, or the matching codeload `/zip/refs/tags/<tag>` and
+`/zip/<commit>` paths. Branch archives and short refs are rejected.
+
 Each `cache/<source-id>-index.json` record is written via `writeAtomic` and holds the
 original index text, fingerprint, size, a hash of the source endpoints, and snapshot metadata together.
 An unchanged verified MD5 descriptor avoids the index request.
 
 Use `mirrors.candidates(source, appOrUrl, list)` to inspect ordered candidates.
-`mirrors.new(adapter, options).fetchWithMirrors(source, appOrUrl, list, callback)`
+`mirrors.new(adapter, options).fetchWithMirrors(source, appOrUrl, list, callback, request)`
 returns a cancellation function. Its callback receives `(response, err, diagnostics)`
-and a successful response includes a binary `body` and `mirrorId`. The caller verifies
-archive integrity before installation. The default circuit opens after two failures
+and a successful response includes a binary `body` and `mirrorId`. The optional
+`request.validate(body)` returns a truthy value (available as `response.validated`) or
+`nil, err`. The installer validates size and SHA-256 for each candidate before clearing
+its failure count. An invalid payload counts as a failure and the next mirror is tried.
+The default circuit opens after two failures
 and cools down for 300 seconds using the injected `clock.now()` in seconds.
 The jsDelivr rule handles raw GitHub content pinned to a full commit SHA.
 
 ### Redirect policy
 
-For a no-follow transport, set `environment.web.redirectSafe = true` and call
-`runtime.new(environment)`. The adapter reports `capabilities.web.redirectSafe = true`.
-Its `web.get(url, callback)` or `web.request("GET", url, callback)` returns a 3xx response
-for OpenShelf to reject without requesting the redirect target.
+The production adapter requires a no-follow transport. CSP build 4302's public
+`web.get` and `web.request` follow redirects internally. Their public options provide
+timeouts, headers-only requests, and TLS certificate controls. The response exposes
+`status`, `headers`, `body`, and `certificate`. The interface exposes neither a no-follow
+option nor a redirect callback. With the built-in transport, OpenShelf keeps the
+local manifest and last verified catalog usable and reports why live sync and
+downloads are unavailable.
+[CSP Web SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.lua)
+[CSP Web response type](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.d.lua)
 
-CSP's built-in Web API follows redirects. To opt in, pass it through
-`runtime.new({ web = web, io = io, ac = ac, storage = storage, clock = clock }, { redirectPolicy = "follow" })`.
-Check `adapter.capabilities.web.get` or `adapter.capabilities.web.request` for method
-availability and `adapter.capabilities.web.followsRedirects` for the selected policy.
-A transport marked `redirectSafe` takes precedence over the follow option.
-
-Both policies check each initial HTTPS URL against the exact source host allowlist
-and block `api.github.com` before sending it to the transport. In follow mode, CSP
-controls subsequent requests and OpenShelf cannot verify their destinations. Every
-dispatched follow-mode request emits a `redirect_follow` warning in catalog or mirror
-diagnostics. Calls to `net.get` in follow mode require a diagnostic callback as the
-fifth argument. A transport with neither policy configured is unavailable to the
-network layer. The offline suites exercise both policies with injected transports.
+An injected transport that guarantees no redirects can set
+`environment.web.redirectSafe = true` before calling `csp_adapter.new(environment)`
+or `runtime.new(environment)`. Check `adapter.capabilities.web.redirectSafe` and
+`get` or `request`. OpenShelf checks HTTPS, the exact source host allowlist, and
+the `api.github.com` block before each request. A 3xx response fails that candidate
+without requesting the redirect target. The explicit W2 `runtime.new` follow option
+remains available to injected callers and reports `redirect_follow` for each request.
 
 ### CSP installation engine
 
-Construct `csp_adapter.new(_G)` to use the CSP APIs and negotiate the W2 follow policy.
+Construct `csp_adapter.new(_G)` to use the public CSP APIs with the strict Web policy.
 The adapter resolves the AC root through `ac.getFolder(ac.FolderID.Root)`. Tests can
 inject another environment or supply `{ root = absoluteRoot, appDir = relativeAppDir }`.
 The default app directory is `apps/lua/openshelf`. Read `defaults.json` through
@@ -139,7 +149,11 @@ commit is synchronous and non-cancellable. Callbacks receive `(result, err, deta
 Successful transactions include the status, warnings, and network diagnostics. Batch
 updates return `succeeded`, `failed`, and `skipped` lists.
 
-Updates and uninstalls require a known idle app. File ownership comes from the installed
+Updates and uninstalls require a known idle app. Updates also require a newer version
+from the source recorded at installation. Before writing a Lua app, the engine checks
+for `manifest.ini` with `[ABOUT] NAME` and a `[WINDOW_*] FUNCTION_MAIN` naming a Lua
+function, plus a nonempty `<install_target basename>.lua` at the package root. This
+layout matches the Radar and Flashlight releases. File ownership comes from the installed
 manifest. The engine avoids overwriting unowned files, writes the app descriptor after
 the payload, then atomically writes the installed manifest. It uses the native directory
 uninstaller only after checking that the directory contains declared files and their
@@ -153,14 +167,23 @@ Inject `options.currentVersion` as a string or a function when needed. The engin
 otherwise reads the companion's `manifest.ini`. The entry point passes the
 AC-root-relative inventory from `companion-files.txt` as `options.companionFiles`
 so a manually installed companion can replace its shipped files on its first update.
-The app cache and installed manifest are excluded from archive ownership. An offer
-appears in the window only after a verified current catalog supplies an eligible update.
+The candidate ZIP must match its own inventory and contain the package's required
+root files and each file recorded in the currently installed release inventory.
+It also needs valid defaults and the runnable Lua layout. The app cache and installed
+manifest are excluded from archive ownership. An offer appears in the window only
+after a verified current catalog supplies an eligible update.
 
 The lock and verified backup files are staged under `apps/.openshelf-work`, configurable
 through `options.workDir`. Self-update releases the lock before calling the public
-`ac.restartApp()`. Absent restart support is reported as a warning. If restoration
-itself fails, the backup files remain and the callback reports their location. The
-operator handles locks and interrupted transactions left after process termination.
+`ac.restartApp()`. A successful callback reports `result.backupPath`. The verified
+backups stay there across restart, including when restart is unavailable or fails.
+An incomplete rollback also reports the retained recovery path. Keep that directory
+until the new companion runs successfully, then remove it manually. To recover, close
+CSP, remove the files listed in `backup-added.txt`, and restore the originals using
+the tab-separated mappings in `backup-index.txt`. Restore the companion record
+from `backup-manifest.bin` while preserving unrelated manifest entries. If the old
+manifest or companion record was absent, remove the newly added companion record.
+The operator handles locks and interrupted transactions left after process termination.
 CSP exposes ZIP names and extracted bytes through these APIs, so the expanded-size
 limits are checked after CSP returns each individual entry. Live CSP Web behavior,
 file moves and hot reload, fonts, window scaling, and native dialogs are P4 checks.

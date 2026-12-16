@@ -175,10 +175,13 @@ function mirrors.new(adapter, options)
   end
   local circuits, client = {}, {}
 
-  function client.fetchWithMirrors(source, appOrUrl, list, callback)
+  function client.fetchWithMirrors(source, appOrUrl, list, callback, request)
+    request = request or {}
     local candidates, diagnostics, err = mirrors.candidates(source, appOrUrl, list)
     for _, item in ipairs(diagnostics) do item.time = net.now(adapter) end
     local stopped = false
+    local lastFailure
+    local function active() return not stopped and (not request.active or request.active()) end
     local function finish(result, failure)
       stopped = true
       callback(result, failure, diagnostics)
@@ -196,6 +199,7 @@ function mirrors.new(adapter, options)
     end
 
     local function attempt(start)
+      if not active() then return end
       for i = start, #candidates do
         local candidate = candidates[i]
         local key = source.id .. "/" .. candidate.mirrorId .. "/" .. candidate.host
@@ -204,18 +208,29 @@ function mirrors.new(adapter, options)
           record(candidate, "cooldown", "info")
         else
           net.get(adapter, source, candidate.url, function(body, failure, status)
-            if stopped then return end
-            if body and #body > 0 then
+            if not active() then return end
+            local validated
+            if body and #body == 0 then failure = "empty response body" end
+            if not failure and request.validate then
+              local ok
+              ok, validated, failure = pcall(request.validate, body)
+              if not active() then return end
+              if not ok or not validated then
+                failure = ok and type(failure) == "string" and failure or "response payload validation failed"
+              end
+            end
+            if not failure then
               circuits[key] = nil
               record(candidate, "success", "info", nil, status)
               return finish({ body = body, status = status, mirrorId = candidate.mirrorId,
-                sourceId = source.id, host = candidate.host })
+                sourceId = source.id, host = candidate.host, validated = validated })
             end
             local state = circuits[key] or { failures = 0 }
             circuits[key] = state
             state.failures = state.failures + 1
             local failedAt = net.now(adapter)
-            record(candidate, "failed", "warn", failure or "empty response body", status)
+            lastFailure = failure
+            record(candidate, "failed", "warn", failure, status)
             if state.failures >= threshold and failedAt then
               state.untilTime = failedAt + cooldown
               record(candidate, "circuit_open", "warn")
@@ -228,7 +243,9 @@ function mirrors.new(adapter, options)
           return
         end
       end
-      finish(nil, "all mirror candidates failed or are in cooldown")
+      local failure = "all mirror candidates failed or are in cooldown"
+      if lastFailure then failure = failure .. ": " .. lastFailure end
+      finish(nil, failure)
     end
     attempt(1)
     return function() stopped = true end

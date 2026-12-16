@@ -2,13 +2,13 @@ local catalog = require("lib/catalog")
 local engine = require("lib/engine")
 local feedback = require("lib/ui_feedback")
 local hash = require("lib/hash")
-local path = require("lib/path")
 local registry = require("lib/registry")
+local selfupdate = require("lib/selfupdate")
 local ui = require("lib/ui")
 
 local controller = {}
 local companionId = "openshelf"
-local appDir = "apps/lua/openshelf/"
+local appDir = "apps/lua/openshelf"
 local icons = { ["csp-radar"] = "radar", ["csp-flashlight"] = "flashlight" }
 local successLabels = { installed = "插件已安装。", updated = "插件已更新。",
   uninstalled = "插件已卸载。", self_updated = "伴侣已更新。" }
@@ -22,22 +22,7 @@ local function readBundled(adapter, name)
 end
 
 local function readInventory(adapter)
-  local bytes = readBundled(adapter, "companion-files.txt")
-  if not bytes then return nil end
-  local files, includesInventory = {}, false
-  for filename in bytes:gmatch("[^\r\n]+") do
-    local relative = filename:sub(#appDir + 1)
-    if filename:sub(1, #appDir) ~= appDir or path.normalize(filename) ~= filename
-      or not (relative == "README.md" or relative == "companion-files.txt" or relative == "defaults.json"
-        or relative == "icon.png" or relative == "manifest.ini" or relative == "openshelf.lua"
-        or relative:match("^lib/[a-z_][a-z0-9_]*%.lua$")) then
-      return nil
-    end
-    if relative == "companion-files.txt" then includesInventory = true end
-    files[#files + 1] = filename
-  end
-  if includesInventory and path.checkUnique(files) then return files end
-  return nil
+  return selfupdate.inventory(readBundled(adapter, "companion-files.txt"), appDir)
 end
 
 local function copy(record)

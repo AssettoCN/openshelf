@@ -147,7 +147,7 @@ return {
         return config
       end,
     }
-    _G.web = { get = function(url, callback)
+    _G.web = { redirectSafe = true, get = function(url, callback)
       t.equal(url, source.url)
       requests, respond = requests + 1, callback
     end }

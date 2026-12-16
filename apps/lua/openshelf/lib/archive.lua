@@ -136,4 +136,41 @@ function archive.prepare(fs, app, body, limits)
   return { files = files, size = total, read = function(filename) return content[filename] end }
 end
 
+function archive.validateRunnable(prepared, target)
+  local folder = archive.target(target)
+  if not folder then return nil, "invalid install_target" end
+  local files = {}
+  for _, filename in ipairs(prepared.files) do files[path.caseKey(filename)] = filename end
+  local function read(relative)
+    local filename = files[path.caseKey(target .. "/" .. relative)]
+    return filename and prepared.read(filename)
+  end
+  local ini = read("manifest.ini")
+  if not ini or #ini > 64 * 1024 or ini:find("%z") then
+    return nil, "archive requires a usable manifest.ini"
+  end
+  local section, name, main
+  ini = ini:gsub("^\239\187\191", "")
+  for line in ini:gmatch("[^\r\n]+") do
+    line = line:gsub("[;#].*$", "")
+    local heading = line:match("^%s*%[([^%]]+)%]%s*$")
+    if heading then section = heading:upper() end
+    local key, value = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+    if key and section then
+      key = key:upper()
+      if section == "ABOUT" and key == "NAME" then name = value end
+      if section:match("^WINDOW_.+$") and key == "FUNCTION_MAIN"
+        and value:match("^[A-Za-z_][A-Za-z0-9_]*$") then main = true end
+    end
+  end
+  if not name or name == "" or not main then
+    return nil, "archive manifest.ini requires [ABOUT] NAME and [WINDOW_*] FUNCTION_MAIN"
+  end
+  local script = read(folder .. ".lua")
+  if not script or not script:find("%S") or script:find("%z") then
+    return nil, "archive requires a nonempty main Lua script named " .. folder .. ".lua"
+  end
+  return true
+end
+
 return archive

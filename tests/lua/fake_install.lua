@@ -155,6 +155,18 @@ function fixture.app(id, version)
   return app
 end
 
+function fixture.appManifest(version)
+  return "[ABOUT]\nNAME=Test app\nVERSION=" .. (version or "1.0.0") .. "\n[WINDOW_...]\nFUNCTION_MAIN=windowMain\n"
+end
+
+function fixture.runnable(app, files)
+  local target = app.install_target .. "/"
+  local folder = app.install_target:match("([^/]+)$")
+  files[target .. "manifest.ini"] = files[target .. "manifest.ini"] or fixture.appManifest(app.version)
+  files[target .. folder .. ".lua"] = files[target .. folder .. ".lua"] or "function script.windowMain() end"
+  return files
+end
+
 function fixture.record(id, files, version, target)
   return { version = version or "1.0.0", source = "primary", packaging = "release_zip", installedAt = fixture.now,
     installTarget = target or ("apps/lua/" .. id), sha256 = string.rep("a", 64), files = files }

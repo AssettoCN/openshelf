@@ -84,7 +84,7 @@ return {
     local options = { defaultRegistry = fake.source, defaultMirrors = fake.mirrors }
     local root = "apps/lua/csp-radar/"
     local raw = fixture.app(radar)
-    local archive = fake.zip({ [root .. "manifest.ini"] = "manifest", [root .. "csp-radar.lua"] = "script" })
+    local archive = fake.zip(installFixture.runnable(raw, { [root .. "csp-radar.lua"] = "script" }))
     fake.serveArchive(raw, archive)
     fake.routes[fake.source.url] = { body = assert(json.encode(fixture.index(fake.source, { raw }))), delay = true }
     fake.files["defaults.json"] = assert(json.encode(options))

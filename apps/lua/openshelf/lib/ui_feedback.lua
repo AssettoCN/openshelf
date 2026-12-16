@@ -8,6 +8,8 @@ local progressLabels = {
 local fragments = {
   { "rollback incomplete", "部分文件未能恢复，请检查备份。" },
   { "target app is running", "请先关闭目标插件。" },
+  { "updates require its original source", "只能从插件的原安装来源更新。" },
+  { "web redirect policy is unconfigured", "当前 CSP 网络接口无法限制重定向，联网请求已停用。" },
   { "running-state", "目前无法确认插件是否已关闭。" },
   { "running state is unknown", "目前无法确认插件是否已关闭。" },
   { "self-update lock", "伴侣更新锁已占用或无法释放。" },
@@ -15,6 +17,8 @@ local fragments = {
   { "did not reload", "文件已写入，下次打开游戏时会重新加载。" },
   { "noticeNewApp", "文件已写入，下次打开游戏时会重新加载。" },
   { "unowned file", "目标目录中有不归商店管理的文件。" },
+  { "archive manifest.ini", "压缩包缺少有效的插件入口配置。" },
+  { "self-update package", "伴侣更新包缺少必要的运行文件或配置无效。" },
   { "manifest", "本地插件记录读取或保存失败。" },
   { "SHA-256 mismatch", "压缩包校验失败。" },
   { "size mismatch", "下载文件大小与目录记录不一致。" },

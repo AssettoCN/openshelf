@@ -1,13 +1,13 @@
 local fixture = require("fake_install")
+local catalog = require("lib/catalog")
 local hash = require("lib/hash")
+local network = require("fake_network")
 
 local id, target = "csp-radar", "apps/lua/csp-radar/"
 
 local function release(fake, version, files)
   local app = fixture.app(id, version)
-  return fake.serveArchive(app, fake.zip(files or {
-    [target .. "manifest.ini"] = "app descriptor", [target .. "csp-radar.lua"] = "main\0", [target .. "lib/data.lua"] = "data",
-  }))
+  return fake.serveArchive(app, fake.zip(fixture.runnable(app, files or { [target .. "lib/data.lua"] = "data" })))
 end
 
 return {
@@ -28,7 +28,7 @@ return {
     t.equal(result.record.packaging, "release_zip")
     t.equal(result.record.installTarget, app.install_target)
     t.equal(table.concat(result.record.files, ","), target .. "csp-radar.lua," .. target .. "lib/data.lua," .. target .. "manifest.ini")
-    t.equal(fake.bytes(target .. "csp-radar.lua"), "main\0")
+    t.equal(fake.bytes(target .. "csp-radar.lua"), "function script.windowMain() end")
     t.equal(fixture.count(fake, "mkdir", target .. "lib/data.lua"), 1)
     t.equal(fixture.count(fake, "noticeNewApp", id), 1)
     local writes = {}
@@ -60,13 +60,15 @@ return {
     local fake = fixture.new()
     local app = fixture.app(id)
     app.packaging, app.tag = "source_zip", "v1"
-    local body = fake.zip({ ["repository-v1/manifest.ini"] = "ini", ["repository-v1/csp-radar.lua"] = "main" })
+    app.download_url = "https://github.com/" .. app.repo .. "/archive/refs/tags/v1.zip"
+    local ini = fixture.appManifest()
+    local body = fake.zip({ ["repository-v1/manifest.ini"] = ini, ["repository-v1/csp-radar.lua"] = "main" })
     fake.serveArchive(app, body, true)
     fake.adapter.capabilities.ac.noticeNewApp = false
     local result = assert(fixture.operation(fake.client({ app }), "install", id))
     t.equal(result.record.sha256, hash.sha256(body))
     t.equal(result.record.packaging, "source_zip")
-    t.equal(fake.bytes(target .. "manifest.ini"), "ini")
+    t.equal(fake.bytes(target .. "manifest.ini"), ini)
     assert(result.warnings[1]:find("unavailable", 1, true))
   end,
 
@@ -80,7 +82,7 @@ return {
       [id] = fixture.record(id, { target .. "File.lua", target .. "old.lua" }),
       ["csp-flashlight"] = fixture.record("csp-flashlight", { "apps/lua/csp-flashlight/main.lua" }),
     })
-    local app = release(fake, "1.1.0", { [target .. "file.lua"] = "new", [target .. "manifest.ini"] = "ini" })
+    local app = release(fake, "1.1.0", { [target .. "file.lua"] = "new" })
     local client = fake.client({ app })
     t.equal(client.snapshot().updates[id], "1.1.0")
     local result = assert(fixture.operation(client, "update", id))
@@ -96,6 +98,70 @@ return {
     app.version = "1.0.0"
     t.reject("no newer", fixture.operation(client, "update", id))
     t.equal(client.snapshot().status[id], "installed")
+  end,
+
+  updatesStayPinnedWhenOfficialSourceFails = function(t)
+    local fake = fixture.new()
+    local installed = fixture.record(id, { target .. "csp-radar.lua", target .. "manifest.ini" })
+    fake.put(target .. "csp-radar.lua", "original entry")
+    fake.put(target .. "manifest.ini", fixture.appManifest())
+    fake.installed({ [id] = installed })
+    local saved = fake.bytes(fixture.manifestPath)
+    local custom = network.source("custom", 2)
+    local raw = network.app(id, "9.0.0")
+    network.serve(fake, custom, { raw })
+    fake.routes[fake.source.url] = { error = "offline" }
+    local catalogClient = assert(catalog.new(fake.adapter, {
+      defaultRegistry = fake.source, defaultMirrors = fake.mirrors,
+    }))
+    local client = fake.client({})
+    local function sync()
+      catalogClient.sync({ custom, fake.source }, function(result, err) client.setCatalog(assert(result, err)) end)
+    end
+    sync()
+    t.equal(#fake.requests, 2)
+    t.equal(client.snapshot().updates[id], nil)
+    t.reject("original source", fixture.operation(client, "update", id))
+    local automatic = assert(fixture.operation(client, "updateAll"))
+    local explicit = assert(fixture.operation(client, "updateAll", { id }))
+    t.equal(#automatic.succeeded + #automatic.failed + #explicit.succeeded + #explicit.failed, 0)
+    assert(explicit.skipped[1].reason:find("original source", 1, true))
+    t.equal(#fake.requests, 2)
+    t.equal(fake.bytes(fixture.manifestPath), saved)
+    t.equal(fake.bytes(target .. "csp-radar.lua"), "original entry")
+    t.equal(client.snapshot().installed[id].sha256, installed.sha256)
+
+    local official = network.app(id, "1.1.0")
+    fake.serveArchive(official, fake.zip(fixture.runnable(official, {})))
+    network.serve(fake, fake.source, { official })
+    sync()
+    t.equal(client.snapshot().updates[id], "1.1.0")
+    local result = assert(fixture.operation(client, "update", id))
+    t.equal(result.record.source, installed.source)
+    t.equal(result.record.version, "1.1.0")
+    t.equal(result.record.sha256, official.whole_sha256)
+  end,
+
+  nonRunnableUpdatesKeepOldFilesAndManifest = function(t)
+    local cases = {
+      { { [target .. "README.md"] = "docs only" }, "manifest.ini" },
+      { { [target .. "manifest.ini"] = "[ABOUT]\nNAME=Test\n", [target .. "csp-radar.lua"] = "main" }, "FUNCTION_MAIN" },
+      { { [target .. "manifest.ini"] = fixture.appManifest(), [target .. "csp-radar.lua"] = " " }, "main Lua script" },
+    }
+    for _, case in ipairs(cases) do
+      local fake = fixture.new()
+      fake.put(target .. "csp-radar.lua", "old entry")
+      fake.put(target .. "manifest.ini", fixture.appManifest())
+      fake.installed({ [id] = fixture.record(id, { target .. "csp-radar.lua", target .. "manifest.ini" }) })
+      local saved = fake.bytes(fixture.manifestPath)
+      local app = fake.serveArchive(fixture.app(id, "1.1.0"), fake.zip(case[1]))
+      t.reject(case[2], fixture.operation(fake.client({ app }), "update", id))
+      t.equal(fake.bytes(target .. "csp-radar.lua"), "old entry")
+      t.equal(fake.bytes(target .. "manifest.ini"), fixture.appManifest())
+      t.equal(fake.bytes(fixture.manifestPath), saved)
+      t.equal(fixture.count(fake, "write"), 0)
+      t.equal(fixture.count(fake, "delete"), 0)
+    end
   end,
 
   fileAndManifestFailuresRollBack = function(t)
@@ -169,9 +235,9 @@ return {
     fake.routes[radar.download_url] = { error = "offline" }
     local torch = fixture.app("csp-flashlight", "1.1.0")
     local torchPath = "apps/lua/csp-flashlight/light.lua"
-    fake.serveArchive(torch, fake.zip({ [torchPath] = "new torch" }))
+    fake.serveArchive(torch, fake.zip(fixture.runnable(torch, { [torchPath] = "new torch" })))
     local busy = fixture.app("busy", "1.1.0")
-    fake.serveArchive(busy, fake.zip({ ["apps/lua/busy/main.lua"] = "new busy" }))
+    fake.serveArchive(busy, fake.zip(fixture.runnable(busy, { ["apps/lua/busy/main.lua"] = "new busy" })))
     fake.routes[busy.download_url].delay = true
     local current = fixture.app("current", "1.0.0")
     fake.installed({

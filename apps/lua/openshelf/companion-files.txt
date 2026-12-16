@@ -1,3 +1,4 @@
+apps/lua/openshelf/LICENSE
 apps/lua/openshelf/README.md
 apps/lua/openshelf/companion-files.txt
 apps/lua/openshelf/defaults.json
