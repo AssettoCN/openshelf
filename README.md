@@ -17,6 +17,10 @@ OpenShelf 是开源的 Assetto Corsa（神力科莎）Lua 插件商店伴侣客�
 
 `$meta.selfUpdate` 为可选字段，仅适用于 `$meta.schemaVersion` 为 `1.1.0` 及以上的 v1 索引。在所有使用该索引的客户端都支持 1.1.0 之前，发布方必须省略此字段。严格按 1.0.x 校验的客户端会拒绝包含此字段的整个索引。
 
+The optional app fields `icon_url` and `icon_sha256` are available starting with `1.1.0` within v1. Producers MUST omit both from `1.0.x` catalogs. See [App icons](docs/contract-v1.md#app-icons).
+
+应用条目的可选字段 `icon_url` 和 `icon_sha256` 从 v1 的 `1.1.0` 起可用。发布方必须在 `1.0.x` 索引中省略这两个字段。详见[应用图标规范](docs/contract-v1.md#app-icons)。
+
 ## Quick Verification / 本地校验
 
 ```bash

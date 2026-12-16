@@ -6,19 +6,39 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["$meta", "apps"],
-  "properties": {
-    "$meta": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schemaVersion", "generatedAt", "source", "phase", "count"],
-      "if": { "required": ["selfUpdate"] },
-      "then": {
+  "if": {
+    "anyOf": [
+      { "properties": { "$meta": { "required": ["selfUpdate"] } } },
+      {
+        "properties": {
+          "apps": {
+            "contains": {
+              "anyOf": [
+                { "required": ["icon_url"] },
+                { "required": ["icon_sha256"] }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "then": {
+    "properties": {
+      "$meta": {
         "properties": {
           "schemaVersion": {
             "pattern": "^1\\.[1-9]\\d*\\.(0|[1-9]\\d*)$"
           }
         }
-      },
+      }
+    }
+  },
+  "properties": {
+    "$meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "generatedAt", "source", "phase", "count"],
       "properties": {
         "schemaVersion": {
           "type": "string",
@@ -205,6 +225,17 @@
         },
         "homepage": {
           "$ref": "packaging.schema.json#/$defs/httpsUrl"
+        },
+        "icon_url": {
+          "$ref": "packaging.schema.json#/$defs/httpsUrl",
+          "not": { "pattern": "\\s|^https://(?:[^/?#]*@|[:/?#])" },
+          "description": "Catalog icon URL with a host and no credentials or whitespace. Requires schemaVersion >= 1.1.0 within v1."
+        },
+        "icon_sha256": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Lowercase hex SHA-256 digest of the icon for companion cache invalidation. Requires schemaVersion >= 1.1.0 within v1."
         },
         "tags": {
           "type": "array",
