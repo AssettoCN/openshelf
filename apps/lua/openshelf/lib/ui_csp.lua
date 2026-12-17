@@ -1,14 +1,20 @@
 local backend = {}
 
--- Pit Lane v2 palette converted from OKLCH to sRGB.
+-- P3d dark palette. Semantic pairs and floating surfaces use the dark OKLCH tokens in sRGB.
 local palette = {
-  paper = { 13, 16, 19 }, card = { 21, 25, 28 }, well = { 6, 8, 11 },
-  ink = { 236, 239, 242 }, body = { 199, 203, 208 }, muted = { 160, 165, 171 },
-  rule = { 45, 49, 53 }, strongRule = { 100, 106, 112 },
-  accent = { 201, 13, 35 }, deep = { 165, 0, 19 }, warning = { 255, 110, 104 },
-  accentInk = { 248, 250, 253 }, redSoft = { 57, 23, 21 },
-  cool = { 184, 198, 212 }, coolSoft = { 28, 33, 38 },
+  paper = { 13, 12, 12 }, card = { 22, 20, 20 }, well = { 17, 15, 15 },
+  tonalHi = { 31, 28, 28 }, tonalDeep = { 40, 36, 36 }, surfaceFloat = { 29, 23, 23 },
+  ink = { 242, 239, 239 }, body = { 189, 184, 184 }, muted = { 146, 140, 140 }, rule = { 41, 37, 37 },
+  accent = { 196, 38, 42 }, accentHi = { 214, 52, 54 }, accentInk = { 253, 251, 251 },
+  accentContainer = { 56, 26, 28 }, accentContainerHi = { 76, 25, 24 }, accentContainerInk = { 247, 217, 216 },
+  successSurface = { 5, 38, 20 }, success = { 139, 217, 166 },
+  warningSurface = { 54, 34, 2 }, warning = { 244, 197, 125 },
+  dangerSurface = { 63, 20, 20 }, danger = { 255, 172, 169 },
 }
+
+local iconSize, iconRadius, imageInset = 36, 10, 5
+local toneAliases = { cool = "success", status = "success" }
+local badgeSurfaces = { success = "successSurface", warning = "warningSurface", danger = "dangerSurface" }
 
 local function has(ui, ...)
   for i = 1, select("#", ...) do
@@ -24,8 +30,8 @@ function backend.new(ui, vec2, rgbm)
   local canSetVars = has(ui, "pushStyleVar", "popStyleVar")
   local canSetFont = has(ui, "pushFont", "popFont")
   local canDraw = vec2 and rgbm and has(ui, "getCursor", "drawRectFilled", "dummy")
-  local canDrawImages = canDraw and has(ui, "drawImage", "isImageReady")
-  local canDrawCards = canDraw and has(ui, "availableSpaceX", "beginGroup", "endGroup", "drawRect",
+  local canDrawImages = canDraw and has(ui, "isImageReady") and (has(ui, "drawImageRounded") or has(ui, "drawImage"))
+  local canDrawCards = canDraw and has(ui, "availableSpaceX", "beginGroup", "endGroup",
     "getCursorX", "setCursorX", "offsetCursorY", "itemRectMax")
   local previousCards, currentCards = {}, {}
   local dialogKey, rightEdge, imageLoadingConfigured
@@ -34,6 +40,7 @@ function backend.new(ui, vec2, rgbm)
     for name, rgb in pairs(palette) do
       colors[name] = rgbm(rgb[1] / 255, rgb[2] / 255, rgb[3] / 255, 1)
     end
+    colors.transparent = rgbm(0, 0, 0, 0)
   end
 
   local function withColors(theme, draw)
@@ -91,7 +98,7 @@ function backend.new(ui, vec2, rgbm)
     local draw = ui.textWrapped or ui.text
     if not draw then return end
     withFont(font == "mono" and "Monospace" or font, function()
-      withColors({ Text = tone or "body" }, function()
+      withColors({ Text = toneAliases[tone] or tone or "body" }, function()
         if rightEdge and ui.textWrapped and ui.getCursorX then
           ui.textWrapped(value, ui.getCursorX() + width())
         else
@@ -102,21 +109,29 @@ function backend.new(ui, vec2, rgbm)
   end
 
   local panelColors = {
-    ChildBg = "paper", Text = "ink", TextDisabled = "muted", Border = "rule", Separator = "rule",
-    FrameBg = "well", FrameBgHovered = "card", FrameBgActive = "coolSoft",
-    CheckMark = "cool", PlotHistogram = "accent", NavHighlight = "cool",
+    WindowBg = "paper", ChildBg = "paper", PopupBg = "surfaceFloat",
+    Text = "ink", TextDisabled = "muted", Border = "rule", BorderShadow = "transparent", Separator = "rule",
+    FrameBg = "tonalHi", FrameBgHovered = "tonalDeep", FrameBgActive = "accentContainer",
+    CheckMark = "accentHi", PlotHistogram = "accent", NavHighlight = "accentHi",
   }
+
+  local frameVars = { FrameRounding = 10, FrameBorderSize = 0, FramePadding = vec2 and vec2(8, 4),
+    ItemSpacing = vec2 and vec2(8, 6) }
+  local outlineVars = { FrameBorderSize = 1 }
+  local panelVars = { WindowPadding = vec2 and vec2(12, 12) }
+  local progressColors = { FrameBg = "rule" }
 
   function view.panel(draw)
     previousCards, currentCards = currentCards, {}
     withColors(panelColors, function()
-      withVars({ FrameRounding = 6, FrameBorderSize = 1, ItemSpacing = vec2 and vec2(8, 6),
-        WindowPadding = vec2 and vec2(12, 12) }, function()
-        if vec2 and ui.childWindow and flags.AlwaysUseWindowPadding then
-          ui.childWindow("OpenShelf panel", vec2(0, 0), false, flags.AlwaysUseWindowPadding, draw)
-        else
-          draw()
-        end
+      withVars(frameVars, function()
+        withVars(panelVars, function()
+          if vec2 and ui.childWindow and flags.AlwaysUseWindowPadding then
+            ui.childWindow("OpenShelf panel", vec2(0, 0), false, flags.AlwaysUseWindowPadding, draw)
+          else
+            draw()
+          end
+        end)
       end)
     end)
   end
@@ -125,37 +140,26 @@ function backend.new(ui, vec2, rgbm)
     if ui.separator then ui.separator() end
   end
 
-  local function stripe(w, h)
-    local cursor = ui.getCursor()
-    ui.drawRectFilled(cursor, vec2(cursor.x + w, cursor.y + h), colors.accent)
-    ui.dummy(vec2(w, h))
-  end
-
   function view.brand(title, subtitle)
-    if canDraw and width() > 0 then stripe(width(), 2) end
-    if canDraw and ui.sameLine and width() >= 130 then
-      stripe(4, 19)
-      ui.sameLine()
-    end
     view.text(title, "ink", "Title")
     view.text(subtitle, "muted")
   end
 
   function view.iconVisible()
-    if not canDrawImages or width() < 30 then return false end
+    if not canDrawImages or width() < iconSize then return false end
     if not ui.rectVisible then return true end
     local cursor = ui.getCursor()
-    return ui.rectVisible(cursor, vec2(cursor.x + 30, cursor.y + 30))
+    return ui.rectVisible(cursor, vec2(cursor.x + iconSize, cursor.y + iconSize))
   end
 
   local function drawIcon(filename, revision, top, bottom)
     if not canDrawImages or type(filename) ~= "string" or filename:find("://", 1, true) then return false end
     if not imageLoadingConfigured then
       imageLoadingConfigured = true
-      if ui.setAsynchronousImagesLoading then pcall(ui.setAsynchronousImagesLoading, true) end
+      if has(ui, "setAsynchronousImagesLoading") then pcall(ui.setAsynchronousImagesLoading, true) end
     end
     if revision and imageRevisions[filename] ~= revision then
-      if imageRevisions[filename] and ui.unloadImage then pcall(ui.unloadImage, filename) end
+      if imageRevisions[filename] and has(ui, "unloadImage") then pcall(ui.unloadImage, filename) end
       imageRevisions[filename] = revision
       missingImages[filename] = nil
     end
@@ -166,50 +170,65 @@ function backend.new(ui, vec2, rgbm)
       return false
     end
     if ready ~= true then
-      if ui.imageState then
+      if has(ui, "imageState") then
         local read, state = pcall(ui.imageState, filename)
         if read and state == "missing" then missingImages[filename] = true end
       end
       return false
     end
-    local fit = ui.ImageFit and ui.ImageFit.Fit
-    local drawn, result = pcall(ui.drawImage, filename, top, bottom, nil, nil, nil, fit)
-    if drawn and result ~= false then return true end
+    if has(ui, "drawImageRounded") then
+      local roundedTop, roundedBottom = top, bottom
+      -- Unlike drawImage, the rounded variant has no Fit parameter.
+      if has(ui, "imageSize") then
+        local measured, size = pcall(ui.imageSize, filename)
+        if measured and size and size.x > 0 and size.y > 0 and size.x ~= size.y then
+          local side = iconSize - 2 * imageInset
+          local scale = side / math.max(size.x, size.y)
+          local dx, dy = (side - size.x * scale) / 2, (side - size.y * scale) / 2
+          roundedTop, roundedBottom = vec2(top.x + dx, top.y + dy), vec2(bottom.x - dx, bottom.y - dy)
+        end
+      end
+      local drawn, result = pcall(ui.drawImageRounded, filename, roundedTop, roundedBottom, nil, nil, nil, 7)
+      if drawn and result ~= false then return true end
+    end
+    if has(ui, "drawImage") then
+      local fit = ui.ImageFit and ui.ImageFit.Fit
+      local drawn, result = pcall(ui.drawImage, filename, top, bottom, nil, nil, nil, fit)
+      if drawn and result ~= false then return true end
+    end
     missingImages[filename] = true
     return false
   end
 
   function view.title(title, icon, image, revision)
-    if icon and canDraw and has(ui, "drawRect", "drawLine", "drawCircle") then
+    if icon and canDraw and width() >= iconSize then
       local cursor = ui.getCursor()
       local function point(x, y) return vec2(cursor.x + x, cursor.y + y) end
       local function line(x, y, endX, endY) ui.drawLine(point(x, y), point(endX, endY), colors.ink) end
-      if width() >= 30 then
-        ui.drawRectFilled(cursor, point(30, 30), colors.well, 5)
-        ui.drawRect(cursor, point(30, 30), colors.rule, 5)
-        if not drawIcon(image, revision, point(2, 2), point(28, 28)) then
-          if icon == "radar" then
-            ui.drawCircle(point(15, 15), 9, colors.muted, 24)
-            ui.drawCircle(point(15, 15), 5, colors.muted, 20)
-            line(15, 15, 21, 9)
-          elseif icon == "flashlight" then
-            ui.drawRect(point(12, 14), point(18, 24), colors.ink, 1)
-            line(10, 14, 13, 10)
-            line(20, 14, 17, 10)
-            line(10, 14, 20, 14)
-            line(15, 9, 15, 6)
-          else
-            ui.drawRect(point(10, 10), point(20, 20), colors.muted, 2)
-          end
+      ui.drawRectFilled(cursor, point(iconSize, iconSize), colors.tonalHi, iconRadius)
+      local imageEnd = iconSize - imageInset
+      if not drawIcon(image, revision, point(imageInset, imageInset), point(imageEnd, imageEnd)) then
+        if icon == "radar" and has(ui, "drawCircle", "drawLine") then
+          ui.drawCircle(point(18, 18), 10, colors.muted, 24)
+          ui.drawCircle(point(18, 18), 5, colors.muted, 20)
+          line(18, 18, 25, 11)
+        elseif icon == "flashlight" and has(ui, "drawLine") then
+          ui.drawRectFilled(point(15, 17), point(21, 28), colors.ink, 2)
+          line(12, 17, 16, 12)
+          line(24, 17, 20, 12)
+          line(12, 17, 24, 17)
+          line(18, 10, 18, 7)
+        else
+          ui.drawRectFilled(point(12, 12), point(24, 24), colors.muted, 3)
         end
-        ui.dummy(vec2(30, 30))
-        if ui.sameLine and width() >= 135 then ui.sameLine() end
       end
+      ui.dummy(vec2(iconSize, iconSize))
+      if ui.sameLine and width() >= 135 then ui.sameLine() end
     end
     view.text(title, "ink")
   end
 
-  function view.card(key, warning, draw, surface)
+  function view.card(key, _warning, draw, surface)
     local outer = width()
     if not canDrawCards or outer < 64 then
       view.line()
@@ -217,12 +236,12 @@ function backend.new(ui, vec2, rgbm)
       return
     end
     local start = ui.getCursor()
-    local pad = 10
+    local pad = 12
     local last = previousCards[key]
     -- Reuse the last measured height for the fill. The group sizes itself from
     -- its wrapped content each frame, leaving scrolling to the outer panel.
     if last and last.width == outer then
-      ui.drawRectFilled(start, vec2(start.x + outer, start.y + last.height), colors[surface or "card"], 10)
+      ui.drawRectFilled(start, vec2(start.x + outer, start.y + last.height), colors[surface or "card"], 14)
     end
     ui.beginGroup(outer)
     ui.offsetCursorY(pad)
@@ -238,16 +257,12 @@ function backend.new(ui, vec2, rgbm)
     ui.endGroup()
     local height = ui.itemRectMax().y - start.y
     currentCards[key] = { width = outer, height = height }
-    ui.drawRect(start, vec2(start.x + outer, start.y + height), colors.rule, 10)
-    if warning then
-      ui.drawRectFilled(vec2(start.x, start.y + 8), vec2(start.x + 2, start.y + height - 8), colors.accent, 1)
-    end
   end
 
   function view.badges(labels, tone)
-    local ink, fill = "muted", "paper"
-    if tone == "warning" then ink, fill = "warning", "redSoft" end
-    if tone == "status" then ink, fill = "cool", "coolSoft" end
+    local semantic = toneAliases[tone] or tone
+    local fill = badgeSurfaces[semantic]
+    local ink = fill and semantic or "muted"
     local room = width()
     for i, label in ipairs(labels) do
       local size = ui.measureText and ui.measureText(label)
@@ -255,8 +270,7 @@ function backend.new(ui, vec2, rgbm)
         local w, h = size.x + 10, size.y + 4
         local pos = ui.getCursor()
         local finish = vec2(pos.x + w, pos.y + h)
-        ui.drawRectFilled(pos, finish, colors[fill], 4)
-        if ui.drawRect then ui.drawRect(pos, finish, colors.rule, 4) end
+        ui.drawRectFilled(pos, finish, colors[fill or "tonalHi"], 8)
         ui.drawText(label, vec2(pos.x + 5, pos.y + 2), colors[ink])
         ui.dummy(vec2(w, h))
         room = room - w - 6
@@ -274,36 +288,38 @@ function backend.new(ui, vec2, rgbm)
   end
 
   local buttonColors = {
-    primary = { Button = "accent", ButtonHovered = "deep", ButtonActive = "deep", Border = "accent", Text = "accentInk" },
-    neutral = { Button = "card", ButtonHovered = "coolSoft", ButtonActive = "rule", Border = "strongRule", Text = "ink" },
-    tab = { Button = "paper", ButtonHovered = "card", ButtonActive = "coolSoft", Border = "paper", Text = "muted" },
-    ["tab-active"] = { Button = "coolSoft", ButtonHovered = "card", ButtonActive = "coolSoft", Border = "rule", Text = "ink" },
+    primary = { Button = "accent", ButtonHovered = "accentHi", ButtonActive = "accent", Text = "accentInk" },
+    neutral = { Button = "tonalHi", ButtonHovered = "tonalDeep", ButtonActive = "card", Text = "ink" },
+    outline = { Button = "paper", ButtonHovered = "tonalHi", ButtonActive = "tonalDeep", Text = "ink" },
+    tab = { Button = "paper", ButtonHovered = "tonalHi", ButtonActive = "tonalDeep", Text = "muted" },
+    ["tab-active"] = { Button = "accentContainer", ButtonHovered = "accentContainerHi",
+      ButtonActive = "accentContainer", Text = "accentContainerInk" },
   }
 
   function view.buttons(controls)
-    local rowWidth, choice = width(), nil
+    local halfWidth = math.floor((width() - 8) / 2)
+    local choice
     local sideBySide = vec2 and ui.sameLine and ui.measureText and #controls == 2
     if sideBySide then
       for _, item in ipairs(controls) do
-        if ui.measureText(item.label).x + 16 > (rowWidth - 8) / 2 then sideBySide = false end
+        if ui.measureText(item.label).x + 16 > halfWidth then sideBySide = false end
       end
     end
     for i, item in ipairs(controls) do
       if sideBySide and i == 2 then ui.sameLine(0, 8) end
-      local tone = item.enabled and (item.tone or "neutral") or "neutral"
+      local tone = item.tone == "outline" and "outline" or item.enabled and item.tone or "neutral"
       local label = item.label .. "###" .. item.id
-      local size = sideBySide and vec2(math.floor((rowWidth - 8) / 2), 0) or nil
+      local size = sideBySide and vec2(halfWidth, 0) or nil
       if ui.button and withColors(buttonColors[tone], function()
-        return withDisabled(item.enabled, function() return ui.button(label, size) end)
+        local function click()
+          return withDisabled(item.enabled, function() return ui.button(label, size) end)
+        end
+        if tone == "outline" then return withVars(outlineVars, click) end
+        return click()
       end) then
         choice = item
       elseif not ui.button then
         view.text(item.label, "muted")
-      end
-      if item.tone == "tab-active" and ui.button and ui.drawLine and vec2 and rgbm
-        and has(ui, "itemRectMin", "itemRectMax") then
-        local a, b = ui.itemRectMin(), ui.itemRectMax()
-        ui.drawLine(vec2(a.x, b.y - 1), vec2(b.x, b.y - 1), colors.accent, 2)
       end
     end
     return choice
@@ -325,7 +341,9 @@ function backend.new(ui, vec2, rgbm)
   end
 
   function view.progress(fraction)
-    if ui.progressBar and vec2 and width() > 0 then ui.progressBar(fraction, vec2(width(), 4), "") end
+    if ui.progressBar and vec2 and width() > 0 then
+      withColors(progressColors, function() ui.progressBar(fraction, vec2(width(), 4), "") end)
+    end
   end
 
   if ui.modalDialog then
@@ -335,7 +353,7 @@ function backend.new(ui, vec2, rgbm)
       ui.modalDialog("OpenShelf", function()
         local savedEdge = rightEdge
         if ui.getCursorX then rightEdge = ui.getCursorX() + 280 end
-        local closed = withColors(panelColors, draw)
+        local closed = withColors(panelColors, function() return withVars(frameVars, draw) end)
         rightEdge = savedEdge
         return closed
       end, true, function()

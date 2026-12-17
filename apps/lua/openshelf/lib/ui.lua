@@ -6,6 +6,8 @@ local ui = {
 }
 
 local connectionLabels = { offline = "离线", online = "在线", syncing = "同步中" }
+local connectionTones = { online = "success", syncing = "warning" }
+local transferTones = { failed = "danger", cancelled = "muted", complete = "success" }
 local mirrorNames = { ghfast = "GHFast", ["gh-proxy"] = "GH Proxy",
   ["jsdelivr-fastly"] = "jsDelivr / Fastly", ["github-direct"] = "GitHub 直连" }
 local icons = { ["csp-radar"] = "radar", ["csp-flashlight"] = "flashlight" }
@@ -39,30 +41,28 @@ local function drawApp(view, state, actions, id, item, detailed)
     local image, revision
     if not view.iconVisible or view.iconVisible() then image, revision = actions.appIcon(id, item) end
     view.title(appName(record, item), (item and item.icon) or icons[id] or "default", image, revision)
+    local transferTone = transfer and (transferTones[transfer.stage] or "warning")
     if transfer then
-      view.badges({ transfer.label or (record and "更新中" or "安装中") }, "warning")
+      view.badges({ transfer.label or (record and "更新中" or "安装中") }, transferTone)
     elseif update then
       view.badges({ "可更新" }, "warning")
     elseif record then
-      view.badges({ "已安装" }, "status")
+      view.badges({ "已安装" }, "success")
     end
+    if detailed and item.summary then view.text(item.summary) end
     versionLine(view, record and record.version, update or (not record and item and item.version))
-    if detailed then
-      if item.summary then view.text(item.summary) end
-      view.badges(item.tags or {})
-    end
     if transfer then
       local fraction = transfer.fraction
       if type(fraction) == "number" and fraction == fraction then
         fraction = math.max(0, math.min(1, fraction))
-        view.text(("%d%%"):format(math.floor(fraction * 100 + 0.5)), "warning", "mono")
+        view.text(("%d%%"):format(math.floor(fraction * 100 + 0.5)), transferTone, "mono")
         view.progress(fraction)
       end
       if transfer.cancellable ~= false then
-        buttons(view, control("取消下载", "cancel/" .. id, nil, available.cancelUpdate, actions.cancelUpdate, id))
+        buttons(view, control("取消下载", "cancel/" .. id, "outline", available.cancelUpdate, actions.cancelUpdate, id))
       end
     elseif record then
-      local uninstall = control("卸载", "uninstall/" .. id, nil, available.uninstall, actions.requestUninstall, id)
+      local uninstall = control("卸载", "uninstall/" .. id, "outline", available.uninstall, actions.requestUninstall, id)
       if update then
         buttons(view, uninstall, control("更新", "update/" .. id, "primary",
           available.startUpdate, actions.startUpdate, id))
@@ -70,7 +70,7 @@ local function drawApp(view, state, actions, id, item, detailed)
         buttons(view, uninstall)
       end
     elseif item and item.blocked then
-      view.text("该插件未通过安全审核。", "warning")
+      view.text("该插件未通过安全审核。", "danger")
     else
       buttons(view, control("安装", "install/" .. id, "primary",
         available.install and state.installed ~= nil and state.catalogStatus == "ready", actions.install, id))
@@ -88,7 +88,7 @@ local function drawDiscover(view, state, actions)
   if state.catalogStatus == "loading" then
     view.text("正在同步货架…", "muted")
   elseif state.catalogStatus == "error" then
-    view.text("同步失败，请稍后再试。", "warning")
+    view.text("同步失败，请稍后再试。", "danger")
     if actions.available.refresh then
       buttons(view, control("重新同步", "retry-catalog", nil, true, actions.refresh))
     end
@@ -126,7 +126,7 @@ local function drawInstalled(view, state, actions, updateCount)
   if state.installed then
     view.text(("已安装 %d · 可更新 %d"):format(#ids, updateCount), "muted")
   elseif state.installedError then
-    view.text("无法读取本地插件记录。", "warning")
+    view.text("无法读取本地插件记录。", "danger")
   else
     view.text("正在等待本地插件记录。", "muted")
   end
@@ -157,7 +157,7 @@ local function drawAdvanced(view, state, actions)
     else
       local url = view.input("source", "输入市场源 HTTPS 地址", state.sourceDraft)
       if url ~= state.sourceDraft then actions.setSourceDraft(url) end
-      buttons(view, control("取消", "cancel-source", nil, true, actions.closeSourceEditor),
+      buttons(view, control("取消", "cancel-source", "outline", true, actions.closeSourceEditor),
         control("添加", "add-source", "primary", actions.available.addSource and url:find("%S") ~= nil, actions.addSource))
       if not actions.available.addSource then view.text("目录服务接入后可以添加自定义源。", "muted") end
     end
@@ -180,7 +180,7 @@ local function drawAdvanced(view, state, actions)
   buttons(view, control("检查", "check-prefix", nil, true, actions.checkMirrorPrefix))
   view.text("只允许白名单里的域名，禁止使用 api.github.com。", "muted")
   if state.mirrorCheck then
-    view.text(state.mirrorCheck.message, state.mirrorCheck.valid and "cool" or "warning")
+    view.text(state.mirrorCheck.message, state.mirrorCheck.valid and "success" or "danger")
   end
 
   view.title("诊断日志")
@@ -197,10 +197,10 @@ local function drawSelfUpdate(view, state, actions)
     view.title("伴侣有新版本 v" .. update.version)
     if update.pending or update.progress then
       local transfer = update.progress or {}
-      view.text(transfer.label or "正在更新伴侣…", "warning")
+      view.text(transfer.label or "正在更新伴侣…", transferTones[transfer.stage] or "warning")
       if transfer.fraction then view.progress(transfer.fraction) end
       if actions.available.cancelSelfUpdate and transfer.cancellable == true then
-        buttons(view, control("取消下载", "cancel-companion", nil, true, actions.cancelSelfUpdate))
+        buttons(view, control("取消下载", "cancel-companion", "outline", true, actions.cancelSelfUpdate))
       end
     else
       buttons(view, control("更新伴侣", "update-companion", "primary",
@@ -216,7 +216,7 @@ local function drawConfirmation(view, state, actions, confirmation)
     if state.uninstallConfirm ~= confirmation then return true end
     view.title("卸载" .. appName(record, item) .. "？")
     view.text("会移除这个插件的文件，并更新本地安装记录。")
-    buttons(view, control("取消", "cancel-uninstall", nil, true, actions.cancelUninstall),
+    buttons(view, control("取消", "cancel-uninstall", "outline", true, actions.cancelUninstall),
       control("确认卸载", "confirm-uninstall", "primary", true, actions.confirmUninstall))
     return state.uninstallConfirm ~= confirmation
   end
@@ -237,12 +237,15 @@ function ui.renderer(view)
         view.card("uninstall-confirm", true, drawConfirmation(view, state, actions, confirmation))
         return
       end
-      view.badges({ connectionLabels[state.connection] or connectionLabels.offline }, "status")
+      view.badges({ connectionLabels[state.connection] or connectionLabels.offline }, connectionTones[state.connection])
       if state.catalogStale then
         view.text("正在显示上次同步的目录。", "warning")
         if actions.available.refresh then buttons(view, control("重新同步", "retry-stale", nil, true, actions.refresh)) end
       end
-      if state.feedback then view.text(state.feedback.text, state.feedback.tone) end
+      if state.feedback then
+        local tone = state.feedback.tone
+        view.text(state.feedback.text, tone == "warning" and "danger" or tone)
+      end
       drawSelfUpdate(view, state, actions)
       local updateCount = 0
       for id in pairs(state.installed or {}) do
