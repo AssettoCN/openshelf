@@ -7,13 +7,14 @@ local function id(label) return assert(label:match("###(.+)$"), label) end
 
 local function fakeNative()
   local fake = { click = {}, edit = {}, seen = {} }
+  local contentWidth = 340 - 24
   local native = {
     InputTextFlags = { Placeholder = 400 },
     textWrapped = function(value) fake.seen[value] = "wrapped" end,
     button = function(label, size)
       local key = id(label)
       fake.seen[key] = label:match("^(.-)###")
-      if size then assert(size.x > 0 and size.x <= 316) end
+      if size then assert(size.x > 0 and size.x <= contentWidth) end
       return fake.click[key]
     end,
     inputText = function(label, value, flags)
@@ -28,11 +29,11 @@ local function fakeNative()
       return fake.click[key]
     end,
     progressBar = function(value, size)
-      assert(size.x > 0 and size.x <= 316)
+      assert(size.x > 0 and size.x <= contentWidth)
       fake.seen.progress = value
     end,
-    setNextItemWidth = function(value) assert(value > 0 and value <= 316) end,
-    availableSpaceX = function() return 316 end,
+    setNextItemWidth = function(value) assert(value > 0 and value <= contentWidth) end,
+    availableSpaceX = function() return contentWidth end,
     image = function() error("Unexpected image request") end,
   }
   function fake.render(state, actions)
@@ -60,6 +61,40 @@ local function fixture()
   return state, fake
 end
 
+local function rgb(color)
+  assert(color and color[4] == 1, "expected an opaque color")
+  return ("%d,%d,%d"):format(math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5),
+    math.floor(color[3] * 255 + 0.5))
+end
+
+local function addStyles(native)
+  local styles, vars, colors, values = {}, {}, {}, {}
+  for _, key in ipairs({ "ChildBg", "WindowBg", "PopupBg", "Text", "Border", "FrameBg", "FrameBgHovered",
+    "FrameBgActive", "PlotHistogram", "Button", "ButtonHovered", "ButtonActive", "CheckMark", "Separator" }) do
+    styles[key] = key
+  end
+  for _, key in ipairs({ "FrameRounding", "FrameBorderSize", "FramePadding", "WindowPadding", "ItemSpacing" }) do
+    vars[key] = key
+  end
+  native.StyleColor, native.StyleVar = styles, vars
+  local function stack(current)
+    local entries = {}
+    return function(key, value)
+      assert(value ~= nil)
+      entries[#entries + 1] = { key, current[key] }
+      current[key] = value
+    end, function(count)
+      for _ = 1, count or 1 do
+        local entry = assert(table.remove(entries), "popped an empty style stack")
+        current[entry[1]] = entry[2]
+      end
+    end
+  end
+  native.pushStyleColor, native.popStyleColor = stack(colors)
+  native.pushStyleVar, native.popStyleVar = stack(values)
+  return colors, values
+end
+
 return {
   discoverySearchAndClear = function(t)
     local state, fake = fixture()
@@ -68,11 +103,25 @@ return {
     t.equal(shown["tab-discover"], "发现货架 2")
     t.equal(shown["tab-installed"], "已安装 / 可更新 1")
     t.equal(shown.search, "搜索插件，比如「雷达」")
-    for _, label in ipairs({ "在线", "雷达", "手电筒", "已安装", "可更新", "MIT", "v1.2.2 → v1.2.3-cn.1" }) do
+    for _, label in ipairs({ "在线", "雷达", "手电筒", "已安装", "可更新", "v1.2.2 → v1.2.3-cn.1",
+      state.items[1].summary, state.items[2].summary }) do
       t.equal(shown[label], "wrapped")
     end
+    t.equal(shown.MIT, nil)
+    t.equal(shown["官方"], nil)
     t.equal(shown["update/" .. flashlight], "更新")
     t.equal(shown["uninstall/" .. radar], "卸载")
+
+    state.installed[flashlight] = nil
+    for _, tag in ipairs({ "mit", "官方" }) do
+      fake.edit.search = tag
+      shown = fake.render(state, actions)
+      t.equal(shown["雷达"], "wrapped")
+      t.equal(shown["手电筒"], "wrapped")
+      t.equal(shown["install/" .. flashlight], "安装")
+      t.equal(shown["MIT"], nil)
+      t.equal(shown["官方"], nil)
+    end
 
     fake.edit.search = " radar "
     shown = fake.render(state, actions)
@@ -138,6 +187,35 @@ return {
     t.equal(fake.render(state, actions).search, "搜索插件，比如「雷达」")
   end,
 
+  companionUpdateSwitchesFromOfferToTransfer = function(t)
+    local state, fake = fixture()
+    state.selfUpdate = { version = "1.2.3" }
+    local cancelled = false
+    local actions = ui.newActions(state, {
+      startSelfUpdate = function()
+        state.selfUpdate.pending = true
+        state.selfUpdate.progress = { label = "下载中", fraction = 0.64, cancellable = true }
+      end,
+      cancelSelfUpdate = function() cancelled = true end,
+    })
+    fake.click["update-companion"] = true
+    local shown = fake.render(state, actions)
+    t.equal(shown["伴侣有新版本 v1.2.3"], "wrapped")
+    t.equal(shown["update-companion"], "更新伴侣")
+    fake.click["cancel-companion"] = true
+    shown = fake.render(state, actions)
+    t.equal(shown["update-companion"], nil)
+    t.equal(shown["下载中"], "wrapped")
+    t.equal(shown.progress, 0.64)
+    t.equal(shown["cancel-companion"], "取消下载")
+    t.equal(cancelled, true)
+    state.selfUpdate.progress = { label = "正在应用更新", fraction = 1, cancellable = false }
+    shown = fake.render(state, actions)
+    t.equal(shown["正在应用更新"], "wrapped")
+    t.equal(shown.progress, 1)
+    t.equal(shown["cancel-companion"], nil)
+  end,
+
   uninstallRequiresCurrentConfirmation = function(t)
     local state, fake = fixture()
     local removed = {}
@@ -171,6 +249,18 @@ return {
   nativeModalOpensOnceAndDismisses = function(t)
     local state, fake = fixture()
     local draw, dismiss, opened, removed = nil, nil, 0, 0
+    local colors, values = addStyles(fake.native)
+    local button = fake.native.button
+    fake.native.button = function(label, size)
+      if id(label) == "cancel-uninstall" or id(label) == "confirm-uninstall" then
+        t.equal(rgb(colors.WindowBg), "13,12,12")
+        t.equal(rgb(colors.PopupBg), "29,23,23")
+        t.equal(rgb(colors.Border), "41,37,37")
+        t.equal(values.FrameRounding, 10)
+        t.equal(values.FrameBorderSize, id(label) == "cancel-uninstall" and 1 or 0)
+      end
+      return button(label, size)
+    end
     fake.native.modalDialog = function(title, callback, autoclose, onClose)
       t.equal(title, "OpenShelf")
       t.equal(autoclose, true)
@@ -183,6 +273,8 @@ return {
     fake.render(state, actions)
     t.equal(opened, 1)
     t.equal(draw(), false)
+    t.equal(next(colors), nil)
+    t.equal(next(values), nil)
     dismiss()
     t.equal(state.uninstallConfirm, nil)
     t.equal(removed, 0)
@@ -291,71 +383,254 @@ return {
     end
   end,
 
-  styledPanelKeepsWidgetsInsideTheContentArea = function(t)
-    local x, y, textWrap, fills, pushed = 12, 12, nil, 0, 0
-    local groups = {}
+  p3dPaletteStylesAndSemanticStates = function(t)
+    local fake = fakeNative()
+    local native = fake.native
+    local colors, values = addStyles(native)
+    local text, badges, buttons, shades = {}, {}, {}, {}
+    local fill
+    native.getCursor = function() return vec2(12, 12) end
+    native.dummy = function() end
+    native.measureText = function() return vec2(92, 14) end
+    native.itemRectMin = native.getCursor
+    native.itemRectMax = function() return vec2(60, 32) end
+    native.drawRect = function() error("Unexpected border") end
+    native.drawLine = function(_, _, color, thickness)
+      t.equal(rgb(color), "242,239,239")
+      t.equal(thickness, nil) -- Glyph strokes are one pixel.
+    end
+    native.drawRectFilled = function(_, _, color, radius)
+      if radius == 10 or radius == 3 or radius == 2 then return end -- Title slots and fallback glyphs.
+      t.equal(radius, 8)
+      fill = rgb(color)
+    end
+    native.drawText = function(label, _, color) badges[label] = fill .. "/" .. rgb(color) end
+    native.textWrapped = function(label) text[label] = rgb(colors.Text) end
+    native.button = function(label)
+      t.equal(values.FrameRounding, 10)
+      local key = id(label)
+      t.equal(values.FrameBorderSize, (key == "uninstall/csp-radar" or key == "cancel/csp-radar") and 1 or 0)
+      buttons[key] = table.concat({ rgb(colors.Button), rgb(colors.ButtonHovered),
+        rgb(colors.ButtonActive), rgb(colors.Text) }, "/")
+    end
+    native.childWindow = function(_, size, border, flags, draw)
+      t.equal(size.x, 0)
+      t.equal(size.y, 0)
+      t.equal(border, false)
+      t.equal(flags, 65536)
+      t.equal(values.WindowPadding.x, 12)
+      t.equal(rgb(colors.ChildBg), "13,12,12")
+      draw()
+    end
+    native.WindowFlags = { AlwaysUseWindowPadding = 65536 }
+    native.progressBar = function(value, size, overlay)
+      t.equal(value, 0.64)
+      t.equal(size.y, 4)
+      t.equal(overlay, "")
+      t.equal(rgb(colors.PlotHistogram), "196,38,42")
+      t.equal(rgb(colors.FrameBg), "41,37,37")
+    end
+    local input = native.inputText
+    native.inputText = function(...)
+      t.equal(rgb(colors.FrameBg), "31,28,28")
+      t.equal(rgb(colors.FrameBgHovered), "40,36,36")
+      t.equal(rgb(colors.FrameBgActive), "56,26,28")
+      return input(...)
+    end
+    native.checkbox = function() t.equal(rgb(colors.CheckMark), "214,52,54") end
+    native.separator = function() t.equal(rgb(colors.Separator), "41,37,37") end
+    local view = csp.new(native, vec2, function(...)
+      local color = rgbm(...)
+      if color[4] == 1 then shades[rgb(color)] = true end
+      return color
+    end)
+    local state = fixture()
+    local actions = ui.newActions(state, { install = function() end, uninstall = function() end })
+    state.installed[flashlight] = nil
+    state.progress[radar] = { fraction = 0.64 }
+    state.advancedOpen = true
+    local render = ui.renderer(view)
+    render(state, actions)
+    t.equal(text.OpenShelf, "242,239,239")
+    t.equal(text["神力科莎开源插件商店"], "146,140,140")
+    t.equal(text[state.items[1].summary], "189,184,184")
+    t.equal(text["64%"], "244,197,125")
+    t.equal(badges["在线"], "5,38,20/139,217,166")
+    t.equal(badges["更新中"], "54,34,2/244,197,125")
+    t.equal(buttons["tab-discover"], "56,26,28/76,25,24/56,26,28/247,217,216")
+    t.equal(buttons["tab-installed"], "13,12,12/31,28,28/40,36,36/146,140,140")
+    t.equal(buttons["install/" .. flashlight], "196,38,42/214,52,54/196,38,42/253,251,251")
+    state.progress = {}
+    state.connection, state.feedback = "syncing", { text = "操作已完成。", tone = "cool" }
+    render(state, actions)
+    t.equal(text["操作已完成。"], "139,217,166")
+    t.equal(badges["已安装"], "5,38,20/139,217,166")
+    t.equal(badges["同步中"], "54,34,2/244,197,125")
+    state.connection, state.feedback = "offline", { text = "操作未能完成，请稍后重试。", tone = "warning" }
+    state.items[2].blocked = true
+    render(state, actions)
+    t.equal(badges["离线"], "31,28,28/146,140,140")
+    t.equal(text["该插件未通过安全审核。"], "255,172,169")
+    t.equal(text[state.feedback.text], "255,172,169")
+    view.badges({ "操作失败" }, "danger")
+    t.equal(badges["操作失败"], "63,20,20/255,172,169")
+    for _, legacy in ipairs({ "184,198,212", "28,33,38", "255,110,104", "201,13,35" }) do
+      t.equal(shades[legacy], nil)
+    end
+    t.equal(next(colors), nil)
+    t.equal(next(values), nil)
+  end,
+
+  roundedIconSlotAndAsyncFallbacks = function(t)
+    local filename = "apps/lua/example/icon.png"
+    local space, imageState, checks, circles = 36, "ready", 0, 0
+    local fills, images, unloaded = {}, {}, {}
+    local imageSize = vec2(64, 32)
+    local asyncCalls = 0
     local native = {
-      StyleColor = { Text = 0, ChildBg = 3 },
-      StyleVar = { FrameRounding = 7 },
-      Font = { Monospace = 3 },
-      WindowFlags = { AlwaysUseWindowPadding = 65536 },
-      availableSpaceX = function() return 328 - x end,
-      getCursor = function() return vec2(x, y) end,
-      getCursorX = function() return x end,
-      setCursorX = function(value) x = value end,
-      offsetCursorY = function(value) y = y + value end,
-      dummy = function(size) y = y + size.y end,
-      itemRectMax = function() return vec2(328, y) end,
-      beginGroup = function() groups[#groups + 1] = x end,
-      endGroup = function() x = table.remove(groups) end,
-      drawRectFilled = function(start, finish)
-        assert(start.x >= 12 and finish.x <= 328)
-        fills = fills + 1
+      availableSpaceX = function() return space end,
+      getCursor = function() return vec2(20, 30) end,
+      dummy = function(size) t.equal(size.x, 36); t.equal(size.y, 36) end,
+      rectVisible = function(start, finish)
+        t.equal(finish.x - start.x, 36)
+        t.equal(finish.y - start.y, 36)
+        return true
       end,
-      drawRect = function(start, finish, _, radius)
-        t.equal(radius, 10)
-        t.equal(start.x, 12)
-        t.equal(finish.x, 328)
+      drawRectFilled = function(start, finish, color, radius)
+        fills[#fills + 1] = { finish.x - start.x, finish.y - start.y, rgb(color), radius }
       end,
-      childWindow = function(_, size, border, flags, draw)
-        t.equal(size.x, 0)
-        t.equal(size.y, 0)
-        t.equal(border, false)
-        t.equal(flags, 65536)
-        draw()
+      drawRect = function() error("Unexpected icon border") end,
+      drawCircle = function() circles = circles + 1 end,
+      drawLine = function() end,
+      setAsynchronousImagesLoading = function(enabled)
+        t.equal(enabled, true)
+        asyncCalls = asyncCalls + 1
       end,
-      textWrapped = function(_, wrap)
-        y = y + 15
-        textWrap = wrap
+      isImageReady = function() checks = checks + 1; return imageState == "ready" end,
+      imageSize = function() return imageSize end,
+      imageState = function() return imageState end,
+      unloadImage = function(path) unloaded[#unloaded + 1] = path end,
+      ImageFit = { Fit = 1 },
+      drawImageRounded = function(path, start, finish, _, _, _, radius)
+        images[#images + 1] = { "rounded", path, finish.x - start.x, finish.y - start.y, radius }
       end,
-      pushStyleColor = function() pushed = pushed + 1 end,
-      popStyleColor = function(count) pushed = pushed - count end,
-      pushStyleVar = function() pushed = pushed + 1 end,
-      popStyleVar = function(count) pushed = pushed - count end,
-      pushFont = function(font)
-        t.equal(font, 3)
-        pushed = pushed + 1
-      end,
-      popFont = function() pushed = pushed - 1 end,
-      progressBar = function(_, size)
-        t.equal(size.x, 296)
-        t.equal(size.y, 4)
-        y = y + size.y
+      drawImage = function(path, start, finish, _, _, _, fit)
+        images[#images + 1] = { "plain", path, finish.x - start.x, finish.y - start.y, fit }
       end,
     }
     local view = csp.new(native, vec2, rgbm)
-    for _ = 1, 2 do
-      x, y = 12, 12
-      view.panel(function()
-        view.card("transfer", true, function()
-          view.text(string.rep("1.2.3-beta.", 40), "muted", "mono")
-          view.progress(0.64)
+    t.equal(view.iconVisible(), true)
+    space = 35
+    t.equal(view.iconVisible(), false)
+    view.title("雷达", "radar", filename)
+    t.equal(#fills, 0)
+    space = 36
+    view.title("雷达", "radar", filename, "v1")
+    t.equal(table.concat(fills[1], "/"), "36/36/31,28,28/10")
+    t.equal(table.concat(images[1], "/"), "rounded/" .. filename .. "/26/13/7")
+    t.equal(#images, 1)
+    native.drawImageRounded = nil
+    view.title("雷达", "radar", filename, "v1")
+    t.equal(table.concat(images[2], "/"), "plain/" .. filename .. "/26/26/1")
+    view.title("雷达", "radar")
+    view.title("雷达", "radar", "https://example.com/icon.png")
+    t.equal(checks, 2)
+    t.equal(circles, 4)
+    imageState = "loading"
+    view.title("雷达", "radar", filename, "v1")
+    t.equal(circles, 6)
+    t.equal(#images, 2)
+    imageState = "ready"
+    view.title("雷达", "radar", filename, "v1")
+    t.equal(#images, 3)
+    imageState = "missing"
+    view.title("雷达", "radar", filename, "v1")
+    view.title("雷达", "radar", filename, "v1")
+    t.equal(circles, 10)
+    t.equal(checks, 5)
+    imageState = "ready"
+    view.title("雷达", "radar", filename, "v2")
+    t.equal(unloaded[1], filename)
+    t.equal(#images, 4)
+    t.equal(asyncCalls, 1)
+  end,
+
+  styledCardsAndWidgetsFitBothWindowWidths = function(t)
+    for _, windowWidth in ipairs({ 340, 280 }) do
+      local left, right, pad = 12, windowWidth - 12, 12
+      local x, y, wraps, fills, groups, placed = left, 12, {}, {}, {}, {}
+      local itemRight, font
+      local function measureText(label) return vec2(14 * #label / 3, 14) end
+      local native = {
+        Font = { Monospace = 3 },
+        availableSpaceX = function() return right - x end,
+        getCursor = function() return vec2(x, y) end,
+        getCursorX = function() return x end,
+        setCursorX = function(value) x = value end,
+        offsetCursorY = function(value) y = y + value end,
+        dummy = function(size) itemRight, y = x + size.x, y + size.y end,
+        itemRectMax = function() return vec2(itemRight, y) end,
+        beginGroup = function() groups[#groups + 1] = x end,
+        endGroup = function() x = assert(table.remove(groups)) end,
+        sameLine = function(_, gap) x = itemRight + (gap or 8) end,
+        drawRectFilled = function(start, finish, color, radius)
+          assert(start.x >= left and finish.x <= right)
+          fills[#fills + 1] = { start.x, finish.x, rgb(color), radius, finish.y - start.y }
+        end,
+        textWrapped = function(label, wrap)
+          wraps[label] = { start = x, finish = wrap, font = font }
+          y = y + 15
+          x = groups[#groups] or left
+        end,
+        pushFont = function(value) font = value end,
+        popFont = function() font = nil end,
+        measureText = measureText,
+        button = function(label, size)
+          local text = label:match("^(.-)###")
+          local minimum = measureText(text).x + 16
+          placed[id(label)] = x
+          itemRight = x + (size and size.x or minimum)
+          assert(itemRight <= right - pad and (not size or size.x >= minimum), label)
+          x = groups[#groups]
+        end,
+        progressBar = function(_, size)
+          t.equal(size.x, windowWidth - 4 * pad)
+          t.equal(size.y, 4)
+          y = y + size.y
+        end,
+      }
+      local view = csp.new(native, vec2, rgbm)
+      local chinese = string.rep("测试窄窗长中文", 30)
+      local version = string.rep("1.2.3-beta.", 40)
+      for _ = 1, 2 do
+        x, y = left, 12
+        view.panel(function()
+          view.card("transfer", true, function()
+            view.title(chinese, "default")
+            view.text(version, "muted", "mono")
+            view.progress(0.64)
+            view.buttons({
+              { label = "卸载", id = "uninstall", enabled = true, tone = "outline" },
+              { label = "更新", id = "update", enabled = true, tone = "primary" },
+            })
+            view.buttons({
+              { label = "包含长中文的次要按钮", id = "wide", enabled = true },
+              { label = "取消", id = "cancel", enabled = true },
+            })
+          end)
         end)
-      end)
-      t.equal(textWrap, 318)
-      t.equal(pushed, 0)
-      t.equal(#groups, 0)
+        t.equal(wraps[chinese].start, (left + pad) + 36 + 8)
+        t.equal(wraps[chinese].finish, right - pad)
+        t.equal(wraps[version].start, left + pad)
+        t.equal(wraps[version].finish, right - pad)
+        t.equal(wraps[version].font, 3)
+        assert(placed.update > placed.uninstall)
+        t.equal(placed.cancel, placed.wide)
+        t.equal(#groups, 0)
+      end
+      -- Two tonal slots and two fallback glyphs, plus the measured second-frame card fill.
+      t.equal(#fills, 5)
+      t.equal(table.concat(fills[3], "/"), left .. "/" .. right .. "/22,20,20/14/95")
     end
-    t.equal(fills, 3)
   end,
 }
