@@ -1,5 +1,12 @@
 local hash = require("lib/hash")
 
+-- CSP exposes its restricted FFI namespace globally. Standalone LuaJIT loads it as a module.
+local uiFfi = ffi
+if not uiFfi then
+  local ok, module = pcall(require, "ffi")
+  if ok then uiFfi = module end
+end
+
 local runtime = { baseline = { version = "0.3.1", build = 4302 } }
 local functions = {
   web = { "get", "request" },
@@ -33,6 +40,25 @@ local function field(value, key)
     if ok then return result end
   end
   return nil
+end
+
+function runtime.isUiFunction(member)
+  local kind = type(member)
+  if kind == "function" then return true end
+  if kind ~= "cdata" or not uiFfi or type(uiFfi.typeof) ~= "function" then return false end
+
+  -- LuaJIT prints C functions as ctype<R ()> and function pointers as ctype<R (*)()>.
+  -- Inspect the type before comparing the value, so unrelated cdata cannot run metamethods.
+  local signature = tostring(uiFfi.typeof(member))
+  local isFunction = signature:match("^ctype<[^()]+%(%)>$")
+    or signature:match("^ctype<[^()]+%(%*[%w_ ]*%)%(%)>$")
+  -- Null pointers compare equal to nil and ctype constructors convert to numeric IDs.
+  return isFunction ~= nil and member ~= nil and tonumber(member) == nil
+end
+
+local function isAvailableFunction(group, member)
+  if group == "ui" then return runtime.isUiFunction(member) end
+  return type(member) == "function"
 end
 
 local function normalizeDigest(value, size)
@@ -71,7 +97,7 @@ function runtime.new(environment, options)
     local available, api = {}, {}
     for _, name in ipairs(names) do
       local member = field(namespace, name)
-      available[name] = type(member) == "function"
+      available[name] = isAvailableFunction(group, member)
       if available[name] then api[name] = member end
     end
     adapter.capabilities[group], adapter[group] = available, api
@@ -99,7 +125,7 @@ function runtime.new(environment, options)
   function adapter.call(group, name, ...)
     local label = tostring(group) .. "." .. tostring(name)
     local fn = field(field(adapter, group), name)
-    if type(fn) ~= "function" then return nil, label .. " is unavailable" end
+    if not isAvailableFunction(group, fn) then return nil, label .. " is unavailable" end
     return callResult(label, pcall(fn, ...))
   end
 

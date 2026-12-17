@@ -1,3 +1,5 @@
+local isUiFunction = require("lib/runtime").isUiFunction
+
 local backend = {}
 
 -- P3d dark palette. Semantic pairs and floating surfaces use the dark OKLCH tokens in sRGB.
@@ -18,7 +20,7 @@ local badgeSurfaces = { success = "successSurface", warning = "warningSurface", 
 
 local function has(ui, ...)
   for i = 1, select("#", ...) do
-    if type(ui[select(i, ...)]) ~= "function" then return false end
+    if not isUiFunction(ui[select(i, ...)]) then return false end
   end
   return true
 end
