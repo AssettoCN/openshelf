@@ -91,18 +91,20 @@ function selfupdate.lock(fs, directory)
 end
 
 -- Keep a numbered backup/staging set outside the live app directory.
-function selfupdate.stage(fs, directory, job, manifestBytes)
+function selfupdate.stage(fs, directory, job, manifestBytes, checkpoint)
   local files = {}
   local backupCount = 0
-  local function clean(keepBackups)
+  local function clean(keepBackups, cleanupCheckpoint)
     local errors = {}
     for i = #files, keepBackups and backupCount + 1 or 1, -1 do
+      if cleanupCheckpoint then cleanupCheckpoint() end
       local ok, err = transaction.call(fs, "delete", files[i])
       if ok ~= true then errors[#errors + 1] = err or "temporary file could not be removed" end
     end
     return errors
   end
   local function stageFile(name, bytes)
+    if checkpoint then checkpoint() end
     local filename = directory .. "/" .. name
     local ok, err = transaction.call(fs, "createExclusive", filename, bytes)
     if not ok then return nil, err end
@@ -113,7 +115,7 @@ function selfupdate.stage(fs, directory, job, manifestBytes)
     return filename
   end
   local function abort(message, err)
-    local errors = clean()
+    local errors = clean(false, checkpoint)
     if #errors > 0 then err = err .. "; temporary cleanup failed: " .. table.concat(errors, ", ") end
     return nil, message .. err
   end

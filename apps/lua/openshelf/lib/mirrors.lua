@@ -207,7 +207,7 @@ function mirrors.new(adapter, options)
         if circuit and circuit.untilTime and now and now < circuit.untilTime then
           record(candidate, "cooldown", "info")
         else
-          net.get(adapter, source, candidate.url, function(body, failure, status)
+          local function receive(body, failure, status)
             if not active() then return end
             local validated
             if body and #body == 0 then failure = "empty response body" end
@@ -236,6 +236,16 @@ function mirrors.new(adapter, options)
               record(candidate, "circuit_open", "warn")
             end
             attempt(i + 1)
+          end
+          if request.onAttempt then request.onAttempt() end
+          if not active() then return end
+          net.get(adapter, source, candidate.url, function(body, failure, status)
+            if not active() then return end
+            if request.schedule then
+              request.schedule(function() receive(body, failure, status) end)
+            else
+              receive(body, failure, status)
+            end
           end, function(item)
             item.mirrorId = candidate.mirrorId
             net.record(adapter, diagnostics, item)

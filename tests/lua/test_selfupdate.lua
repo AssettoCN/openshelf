@@ -1,5 +1,8 @@
+local controller = require("lib/controller")
 local fixture = require("fake_install")
 local hash = require("lib/hash")
+local json = require("lib/json")
+local runtime = require("lib/runtime")
 local selfupdate = require("lib/selfupdate")
 
 local root = fixture.target .. "/"
@@ -36,6 +39,19 @@ local function setup(t, tracked)
     download_url = "https://github.com/AssettoCN/openshelf/releases/download/v1.1.0/openshelf.zip" }
   serve(fake, descriptor, files)
   return fake, descriptor, files, trusted
+end
+
+local function slowFilesystem(fake)
+  local elapsed = 0
+  local fs = fake.adapter.fs
+  for _, method in ipairs({ "read", "scanZip", "loadFromZip", "createExclusive", "writeAtomic", "delete" }) do
+    local run = fs[method]
+    fs[method] = function(...)
+      elapsed = elapsed + 0.002
+      return run(...)
+    end
+  end
+  return function() return elapsed end
 end
 
 return {
@@ -92,6 +108,170 @@ return {
     assert(index:find(root .. "lib/engine.lua", 1, true))
     assert(fake.bytes(result.backupPath .. "/backup-added.txt"):find(root .. "lib/new.lua", 1, true))
     for name in pairs(fake.disk) do assert(not name:find(result.backupPath .. "/new-", 1, true)) end
+  end,
+
+  scheduledUpdateSpreadsDiskWorkAndRollsBackAcrossFrames = function(t)
+    for _, failManifest in ipairs({ false, true }) do
+      local fake, descriptor, files = setup(t, true)
+      local previous = {}
+      for name, record in pairs(fake.disk) do previous[name] = record.bytes end
+      local elapsed = slowFilesystem(fake)
+      local wall = 0
+      local function clock() return wall + elapsed() end
+      local frame, watching = 0, false
+      local staged, live, restored, cleaned = {}, {}, {}, {}
+      fake.fail = function(action, name)
+        if action == "pauseFilesWatching" then watching = name end
+        if action == "exclusive" and name ~= fixture.lockPath then staged[frame] = true end
+        if action == "write" and name ~= fixture.manifestPath then live[frame] = watching end
+        if action == "write" and name == fixture.manifestPath then return failManifest end
+        if action == "delete" and name:sub(1, #root) == root then restored[frame] = watching end
+        if action == "delete" and name:find("/new-", 1, true) then cleaned[frame] = watching end
+      end
+      local client = fake.client({}, { frameClock = clock }, descriptor)
+      local result, failure, finished
+      local cancel = client.selfUpdate(function(value, err) result, failure, finished = value, err, true end)
+      assert(fake.bytes(fixture.lockPath))
+      t.equal(client.snapshot().progress.openshelf.stage, "downloading")
+      t.equal(next(staged), nil)
+      t.equal(next(live), nil)
+
+      local sawStaging, sawWriting
+      for i = 1, 200 do
+        frame = i
+        wall = wall + 0.1
+        local start = clock()
+        client.updateFrame()
+        assert(clock() - start < 0.025, "too much simulated filesystem work in one frame")
+        if finished then break end
+        assert(fake.bytes(fixture.lockPath))
+        local transfer = client.snapshot().progress.openshelf
+        if transfer.stage == "staging" and not sawStaging then
+          sawStaging = true
+          t.reject("operation cannot be cancelled", cancel())
+          t.reject("in progress", fixture.operation(client, "install", "csp-radar"))
+        elseif transfer.stage == "writing" then
+          sawWriting = true
+        end
+      end
+      assert(finished and sawStaging and sawWriting)
+      local function checkFrames(frames)
+        local first = assert(next(frames))
+        assert(next(frames, first), "work ran in a single frame")
+        for _, protected in pairs(frames) do t.equal(protected, true) end
+      end
+      checkFrames(staged)
+      checkFrames(live)
+      checkFrames(cleaned)
+      assert(fixture.count(fake, "pauseFilesWatching", true) > 1)
+      t.equal(watching, false)
+      t.equal(fake.bytes(fixture.lockPath), nil)
+      if failManifest then
+        checkFrames(restored)
+        t.reject("manifest", result, failure)
+        for name, bytes in pairs(previous) do t.equal(fake.bytes(name), bytes) end
+        for name in pairs(fake.disk) do assert(previous[name], "rollback left " .. name) end
+        t.equal(fixture.count(fake, "restartApp"), 0)
+      else
+        assert(result, failure)
+        for name, bytes in pairs(files) do t.equal(fake.bytes(name), bytes) end
+        t.equal(fake.bytes(result.backupPath .. "/backup-manifest.bin"), previous[fixture.manifestPath])
+        t.equal(result.record.sha256, descriptor.whole_sha256)
+        t.equal(fixture.count(fake, "restartApp"), 1)
+      end
+    end
+  end,
+
+  controllerAdvancesACompanionUpdateOutsideTheWindow = function(t)
+    local fake, descriptor = setup(t, true)
+    local index = fake.catalog({}, descriptor).sources[1].index
+    fake.routes[fake.source.url] = { body = assert(json.encode(index)) }
+    fake.routes[descriptor.download_url].delay = true
+    fake.files["defaults.json"] = assert(json.encode({ defaultRegistry = fake.source, defaultMirrors = fake.mirrors }))
+    fake.files["companion-files.txt"] = fake.bytes(root .. "companion-files.txt")
+    local app = controller.new(fake.adapter, { frameClock = slowFilesystem(fake) })
+    app.start()
+    t.equal(app.state.selfUpdate.version, descriptor.version)
+    app.actions.startSelfUpdate()
+    t.equal(app.state.selfUpdate.progress.label, "下载中")
+    t.equal(app.state.selfUpdate.progress.fraction, nil)
+    fake.release()
+    t.equal(app.state.selfUpdate.pending, true)
+    for _ = 1, 200 do
+      app.updateFrame()
+      if app.state.feedback then break end
+    end
+    t.equal(app.state.feedback.text, "伴侣已更新。")
+    t.equal(fake.bytes(root .. "openshelf.lua"), replacement)
+    t.equal(app.state.selfUpdate, nil)
+  end,
+
+  cancelledHashDiscardsTheScheduledResponseAndCanRetry = function(t)
+    local fake, descriptor = setup(t, true)
+    local response = fake.routes[descriptor.download_url]
+    local bytes = response.body .. ("a\0b"):rep(8192)
+    fake.zips[bytes] = fake.zips[response.body]
+    response.body, response.delay = bytes, true
+    descriptor.size, descriptor.whole_sha256 = #bytes, hash.sha256(bytes)
+    -- The native probe succeeds but hashing the downloaded body uses the fallback.
+    fake.adapter.checksum = runtime.new({ ac = { checksumSHA256 = function(input)
+      if input == "a\0b" then return hash.sha256(input) end
+      return nil
+    end } }).checksum
+    local clock = 0
+    local client = fake.client({}, { frameClock = function()
+      clock = clock + 0.001
+      return clock
+    end }, descriptor)
+    local result, failure, completions = nil, nil, 0
+    local function done(value, err) result, failure, completions = value, err, completions + 1 end
+    local cancel = client.selfUpdate(done)
+    fake.release()
+    t.equal(client.snapshot().progress.openshelf.stage, "downloading")
+    client.updateFrame()
+    t.equal(client.snapshot().progress.openshelf.stage, "verifying")
+    t.equal(completions, 0)
+    assert(cancel())
+    client.updateFrame()
+    t.reject("cancelled", result, failure)
+    t.equal(completions, 1)
+    t.equal(fake.bytes(fixture.lockPath), nil)
+    t.equal(fixture.count(fake, "write"), 0)
+    t.equal(fixture.count(fake, "exclusive"), 1)
+
+    client.selfUpdate(done)
+    fake.release()
+    for _ = 1, 250 do
+      client.updateFrame()
+      if completions == 2 then break end
+    end
+    t.equal(completions, 2)
+    assert(result, failure)
+    t.equal(result.record.sha256, descriptor.whole_sha256)
+  end,
+
+  stagedUpdateRechecksOfferBeforeLiveWrites = function(t)
+    local fake, descriptor = setup(t, true)
+    local client = fake.client({}, { frameClock = slowFilesystem(fake) }, descriptor)
+    local result, failure
+    client.selfUpdate(function(value, err) result, failure = value, err end)
+    for _ = 1, 100 do
+      client.updateFrame()
+      if fixture.count(fake, "exclusive") > 1 then break end
+    end
+    assert(fixture.count(fake, "exclusive") > 1)
+    t.equal(fixture.count(fake, "write"), 0)
+    descriptor.enabled = false
+    client.setCatalog(fake.catalog({}, descriptor))
+    for _ = 1, 200 do
+      client.updateFrame()
+      if failure then break end
+    end
+    t.reject("self-update is disabled", result, failure)
+    t.equal(fixture.count(fake, "write"), 0)
+    t.equal(fixture.count(fake, "restartApp"), 0)
+    t.equal(fake.bytes(fixture.lockPath), nil)
+    for name in pairs(fake.disk) do assert(not name:find("apps/.openshelf-work/", 1, true)) end
   end,
 
   scalesToManuallyInstalledCompanionWithInventory = function(t)

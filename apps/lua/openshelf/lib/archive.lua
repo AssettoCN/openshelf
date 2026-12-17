@@ -14,7 +14,7 @@ function archive.target(value)
   return nil
 end
 
-function archive.verify(adapter, app, body, limits)
+function archive.verify(adapter, app, body, limits, checkpoint)
   limits = limits or {}
   if type(body) ~= "string" or not schema.integer(app.size, 1) or #body ~= app.size then
     return nil, "archive size mismatch"
@@ -25,13 +25,14 @@ function archive.verify(adapter, app, body, limits)
   if (expected ~= nil or app.packaging == "release_zip") and not schema.hex(expected, 64) then
     return nil, "invalid or missing whole_sha256"
   end
+  if checkpoint then checkpoint() end
   local digest
   local checksum = adapter.checksum and adapter.checksum.sha256
   if type(checksum) == "function" then
-    local ok, value = pcall(checksum, body)
+    local ok, value = pcall(checksum, body, checkpoint)
     if ok and schema.hex(value, 64) then digest = value end
   end
-  digest = digest or hash.sha256(body)
+  digest = digest or hash.sha256(body, checkpoint)
   if expected and digest ~= expected then return nil, "archive SHA-256 mismatch" end
   return digest
 end
@@ -81,12 +82,13 @@ local function destination(app, normalized, directory, root)
 end
 
 -- Read each safe entry into bounded staging before the first filesystem mutation.
-function archive.prepare(fs, app, body, limits)
+function archive.prepare(fs, app, body, limits, checkpoint)
   limits = limits or {}
   if not archive.target(app.install_target) then return nil, "invalid install_target" end
   if app.packaging ~= "release_zip" and app.packaging ~= "source_zip" then return nil, "invalid packaging" end
   if type(body) ~= "string" or #body == 0 then return nil, "empty archive body" end
   if #body > (limits.archiveBytes or 128 * MiB) then return nil, "archive exceeds compressed size limit" end
+  if checkpoint then checkpoint() end
   local entries, err = zipCall(fs, "scanZip", body)
   if err then return nil, err end
   local count = json.arrayLength(entries)
@@ -96,6 +98,7 @@ function archive.prepare(fs, app, body, limits)
   local tree, bindings, files, content = {}, {}, {}, {}
   local root
   for _, entry in ipairs(entries) do
+    if checkpoint then checkpoint() end
     if type(entry) ~= "string" or #entry > 512 or entry:find("\\", 1, true) then
       return nil, "unsafe archive entry"
     end
@@ -115,6 +118,7 @@ function archive.prepare(fs, app, body, limits)
 
   local total = 0
   for _, binding in ipairs(bindings) do
+    if checkpoint then checkpoint() end
     local bytes
     bytes, err = zipCall(fs, "loadFromZip", body, binding.entry)
     if err then return nil, err end

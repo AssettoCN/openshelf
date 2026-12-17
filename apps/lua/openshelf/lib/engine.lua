@@ -11,6 +11,8 @@ local semver = require("lib/semver")
 local transaction = require("lib/transaction")
 
 local engine = {}
+local frameBudget = 0.004
+local watchRenewal = 0.5
 local function noop() end
 
 local function validateApp(app)
@@ -50,7 +52,8 @@ function engine.new(adapter, defaults, options)
   if not mirrorClient then return nil, err end
 
   local client, catalog, active = {}, nil, {}
-  local writing = false
+  local writing
+  local frameClock = options.frameClock
   local primary = options.selfUpdateSourceId or (defaults.defaultRegistry and defaults.defaultRegistry.id)
   local companionId = "openshelf"
   local acCapabilities = adapter.capabilities and adapter.capabilities.ac or {}
@@ -156,6 +159,8 @@ function engine.new(adapter, defaults, options)
 
   local function finish(op, result, failure)
     if active[op.id] ~= op then return end
+    op.work = nil
+    if writing == op then writing = nil end
     op.progress = { stage = result and "complete" or (failure == "cancelled" and "cancelled" or "failed"),
       fraction = result and 1 or nil, label = result and "Complete" or failure, cancellable = false }
     if op.lock then
@@ -178,6 +183,19 @@ function engine.new(adapter, defaults, options)
     active[op.id] = nil
     publish()
     op.done(result, failure, { warnings = op.warnings, diagnostics = op.diagnostics or {} })
+  end
+
+  function client.updateFrame()
+    local op = active[companionId]
+    local work = op and op.work
+    if not work then return end
+    op.deadline = frameClock() + frameBudget
+    local ok, failure = coroutine.resume(work)
+    if not ok then
+      finish(op, nil, "installation failed: " .. tostring(failure))
+    elseif op.work == work and coroutine.status(work) == "dead" then
+      op.work = nil
+    end
   end
 
   function client.cancel(id)
@@ -203,50 +221,87 @@ function engine.new(adapter, defaults, options)
     return op
   end
 
-  local function commit(op, model, apply)
-    writing = true
-    progress(op, { stage = "writing", fraction = 0.9, label = "Writing files", cancellable = false })
-    local paused = false
-    if acCapabilities.pauseFilesWatching then
+  local function cleanStaging(op, cleanup, applied, checkpoint)
+    for _, err in ipairs(cleanup(applied, checkpoint)) do op.warnings[#op.warnings + 1] = err end
+  end
+
+  local function commit(op, model, apply, cleanup)
+    writing = op
+    progress(op, { stage = "writing", label = "Writing files", cancellable = false })
+    local function pauseWatching()
       local result, pauseError = callAc("pauseFilesWatching", true)
-      paused = not pauseError and result ~= false
-      if not paused then op.warnings[#op.warnings + 1] = pauseError or "CSP file watching could not be paused" end
+      if not pauseError and result ~= false then return true end
+      op.warnings[#op.warnings + 1] = pauseError or "CSP file watching could not be paused"
+      return false
     end
+    local paused = acCapabilities.pauseFilesWatching and pauseWatching()
+    local checkpoint
+    if paused and op.checkpoint then
+      local renewAt = frameClock() + watchRenewal
+      checkpoint = function()
+        if not renewAt then return end
+        op.checkpoint()
+        local now = frameClock()
+        -- CSP re-enables watching automatically after a few seconds.
+        if now >= renewAt then renewAt = pauseWatching() and (now + watchRenewal) or nil end
+      end
+    end
+
+    -- If watching could not be paused, keep live changes in one frame.
     local job = transaction.new(fs)
-    local ok, applied, failure = pcall(apply, job)
+    local ok, applied, failure = pcall(function()
+      local installed, installError = apply(job, checkpoint)
+      if not installed then return nil, installError end
+      if checkpoint then checkpoint() end
+      return manifest.saveManifest(manifestStorage, manifestPath, model)
+    end)
     if not ok then
       failure, applied = tostring(applied), nil
-    elseif applied then
-      applied, failure = manifest.saveManifest(manifestStorage, manifestPath, model)
     end
     local rollbackErrors = {}
-    if not applied then rollbackErrors = job.rollback() end
+    if not applied then rollbackErrors = job.rollback(checkpoint) end
+    if #rollbackErrors > 0 then
+      failure = (failure or "file transaction failed") .. "; rollback incomplete: " .. table.concat(rollbackErrors, ", ")
+      if cleanup then failure = failure .. "; recovery files kept at " .. op.lock.directory end
+    elseif cleanup then
+      -- Keep watching paused until cleanup is complete and the lock can be released.
+      cleanStaging(op, cleanup, applied, checkpoint)
+    end
     if paused then
       local resumed, resumeError = callAc("pauseFilesWatching", false)
       if resumeError or resumed == false then op.warnings[#op.warnings + 1] = resumeError or "CSP file watching could not be resumed" end
     end
-    writing = false
-    if #rollbackErrors > 0 then
-      failure = (failure or "file transaction failed") .. "; rollback incomplete: " .. table.concat(rollbackErrors, ", ")
+    if not op.self then writing = nil end
+    return applied, failure
+  end
+
+  local function checkSelfOffer(app)
+    local offer, failure = client.selfUpdateOffer()
+    if not offer then return nil, failure end
+    if offer.version ~= app.version or offer.download_url ~= app.download_url
+      or offer.size ~= app.size or offer.whole_sha256 ~= app.whole_sha256 then
+      return nil, "self-update offer changed during download"
     end
-    return applied, failure, #rollbackErrors > 0
+    return true
   end
 
   local function applyInstallation(op, app, prepared, status)
     if writing then return finish(op, nil, "another file transaction is in progress") end
+    local checkpoint = op.checkpoint
+    if op.self then
+      writing = op
+      progress(op, { stage = "staging", label = "Staging update and backing up files", cancellable = false })
+      if checkpoint then checkpoint() end
+    end
     local model, failure, manifestBytes = readManifest()
     if not model then return finish(op, nil, failure) end
     local old = model.apps[app.id]
     if op.self then
-      local offer
-      offer, failure = client.selfUpdateOffer()
-      if not offer then return finish(op, nil, failure) end
-      if offer.version ~= app.version or offer.download_url ~= app.download_url
-        or offer.size ~= app.size or offer.whole_sha256 ~= app.whole_sha256 then
-        return finish(op, nil, "self-update offer changed during download")
-      end
+      local offered
+      offered, failure = checkSelfOffer(app)
+      if not offered then return finish(op, nil, failure) end
       local complete
-      complete, failure = selfupdate.validatePackage(fs, prepared, appDir, offer.version)
+      complete, failure = selfupdate.validatePackage(fs, prepared, appDir, app.version)
       if not complete then return finish(op, nil, failure) end
     else
       if status == "installed" and old then return finish(op, nil, "app is already installed") end
@@ -262,7 +317,7 @@ function engine.new(adapter, defaults, options)
     runnable, failure = archive.validateRunnable(prepared, app.install_target)
     if not runnable then return finish(op, nil, failure) end
     local job
-    job, failure = plan.install(fs, model, app, prepared, blocked, op.self and not old and adopt)
+    job, failure = plan.install(fs, model, app, prepared, blocked, op.self and not old and adopt, checkpoint)
     if not job then return finish(op, nil, failure) end
     local now
     now, failure = timestamp()
@@ -276,34 +331,32 @@ function engine.new(adapter, defaults, options)
 
     local cleanup
     if op.self then
-      writing = true
-      progress(op, { stage = "staging", fraction = 0.8, label = "Staging update and backing up files", cancellable = false })
-      cleanup, failure = selfupdate.stage(fs, op.lock.directory, job, manifestBytes)
-      if not cleanup then
-        writing = false
-        return finish(op, nil, failure)
-      end
+      cleanup, failure = selfupdate.stage(fs, op.lock.directory, job, manifestBytes, checkpoint)
+      if not cleanup then return finish(op, nil, failure) end
+      if checkpoint then checkpoint() end
     end
-    local incomplete
-    ok, failure, incomplete = commit(op, model, function(journal)
-      if not op.self then
-        local idle, runningError = running(archive.target(app.install_target), old ~= nil)
-        if not idle then return nil, runningError end
-      end
-      for _, item in ipairs(job.deletes) do
-        local done, stepError = journal.delete(item.name, item.bytes)
-        if not done then return nil, stepError end
-      end
-      for _, item in ipairs(job.writes) do
-        local done, stepError = journal.write(item.name, item.bytes, item.previous)
-        if not done then return nil, stepError end
-      end
-      return true
-    end)
-    if cleanup and incomplete then
-      failure = failure .. "; recovery files kept at " .. op.lock.directory
+    -- The offer can change while the staging coroutine is suspended.
+    if checkpoint then ok, failure = checkSelfOffer(app) end
+    if ok then
+      ok, failure = commit(op, model, function(journal, liveCheckpoint)
+        if not op.self then
+          local idle, runningError = running(archive.target(app.install_target), old ~= nil)
+          if not idle then return nil, runningError end
+        end
+        for _, item in ipairs(job.deletes) do
+          if liveCheckpoint then liveCheckpoint() end
+          local done, stepError = journal.delete(item.name, item.bytes)
+          if not done then return nil, stepError end
+        end
+        for _, item in ipairs(job.writes) do
+          if liveCheckpoint then liveCheckpoint() end
+          local done, stepError = journal.write(item.name, item.bytes, item.previous)
+          if not done then return nil, stepError end
+        end
+        return true
+      end, cleanup)
     elseif cleanup then
-      for _, cleanError in ipairs(cleanup(ok)) do op.warnings[#op.warnings + 1] = cleanError end
+      cleanStaging(op, cleanup, false, checkpoint)
     end
     if not ok then return finish(op, nil, failure) end
     return finish(op, { id = op.id, status = status, record = model.apps[op.id],
@@ -311,17 +364,25 @@ function engine.new(adapter, defaults, options)
   end
 
   local function transfer(op, app, route, status)
+    local schedule
+    if op.self and frameClock then
+      schedule = function(work) op.work = coroutine.create(work) end
+      op.checkpoint = function()
+        if frameClock() >= op.deadline then coroutine.yield() end
+      end
+    end
     local ok, cancel = pcall(download.prepare, adapter, mirrorClient, route, app, {
       active = function() return active[op.id] == op end,
       progress = function(value) progress(op, value) end,
       limits = options.limits,
+      schedule = schedule,
+      checkpoint = op.checkpoint,
     }, function(prepared, failure, diagnostics)
       if active[op.id] ~= op then return end
       op.diagnostics = diagnostics
       if not prepared then return finish(op, nil, failure) end
       local applied, unexpected = pcall(applyInstallation, op, app, prepared, status)
       if not applied and active[op.id] == op then
-        writing = false
         finish(op, nil, "installation failed: " .. tostring(unexpected))
       end
     end)

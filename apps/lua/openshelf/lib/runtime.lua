@@ -16,7 +16,7 @@ local functions = {
     "getFolder", "isLuaAppRunning", "pauseFilesWatching" },
   ui = {
     "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled",
-    "button", "inputText", "setNextItemWidth", "checkbox", "progressBar",
+    "button", "inputText", "setNextItemWidth", "checkbox", "progressBar", "time",
     "childWindow", "availableSpaceX", "sameLine", "getCursor", "getCursorX", "setCursorX",
     "dummy", "beginGroup", "endGroup", "measureText", "itemRectMin", "itemRectMax",
     "drawRect", "drawRectFilled", "drawLine", "drawCircle", "drawText",
@@ -79,9 +79,9 @@ end
 local function selectDigest(fn, size, expected, fallback)
   -- Use a binary input to test digest encoding and confirm NUL bytes are preserved.
   if not fn or nativeDigest(fn, size, "a\0b") ~= expected then return fallback, false end
-  return function(bytes)
+  return function(bytes, checkpoint)
     if type(bytes) ~= "string" then return fallback(bytes) end
-    return nativeDigest(fn, size, bytes) or fallback(bytes)
+    return nativeDigest(fn, size, bytes) or fallback(bytes, checkpoint)
   end, true
 end
 
