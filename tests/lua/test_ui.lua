@@ -1,5 +1,6 @@
 local ui = require("lib/ui")
 local csp = require("lib/ui_csp")
+local runtime = require("lib/runtime")
 
 local function vec2(x, y) return { x = x, y = y } end
 local function rgbm(r, g, b, a) return { r, g, b, a } end
@@ -518,7 +519,12 @@ return {
         images[#images + 1] = { "plain", path, finish.x - start.x, finish.y - start.y, fit }
       end,
     }
-    local view = csp.new(native, vec2, rgbm)
+    local adapter = runtime.new({ ui = native })
+    for _, name in ipairs({ "drawImageRounded", "imageSize" }) do
+      t.equal(adapter.capabilities.ui[name], true)
+      t.equal(adapter.ui[name], native[name])
+    end
+    local view = csp.new(adapter.ui, vec2, rgbm)
     t.equal(view.iconVisible(), true)
     space = 35
     t.equal(view.iconVisible(), false)
@@ -529,30 +535,39 @@ return {
     t.equal(table.concat(fills[1], "/"), "36/36/31,28,28/10")
     t.equal(table.concat(images[1], "/"), "rounded/" .. filename .. "/26/13/7")
     t.equal(#images, 1)
-    native.drawImageRounded = nil
-    view.title("雷达", "radar", filename, "v1")
-    t.equal(table.concat(images[2], "/"), "plain/" .. filename .. "/26/26/1")
     view.title("雷达", "radar")
     view.title("雷达", "radar", "https://example.com/icon.png")
-    t.equal(checks, 2)
+    t.equal(checks, 1)
     t.equal(circles, 4)
     imageState = "loading"
     view.title("雷达", "radar", filename, "v1")
     t.equal(circles, 6)
-    t.equal(#images, 2)
+    t.equal(#images, 1)
     imageState = "ready"
     view.title("雷达", "radar", filename, "v1")
-    t.equal(#images, 3)
+    t.equal(#images, 2)
     imageState = "missing"
     view.title("雷达", "radar", filename, "v1")
     view.title("雷达", "radar", filename, "v1")
     t.equal(circles, 10)
-    t.equal(checks, 5)
+    t.equal(checks, 4)
     imageState = "ready"
     view.title("雷达", "radar", filename, "v2")
     t.equal(unloaded[1], filename)
-    t.equal(#images, 4)
+    t.equal(#images, 3)
     t.equal(asyncCalls, 1)
+
+    native.drawImageRounded, native.imageSize = nil, nil
+    local legacy = runtime.new({ ui = native })
+    for _, name in ipairs({ "drawImageRounded", "imageSize" }) do
+      t.equal(legacy.capabilities.ui[name], false)
+      t.equal(legacy.ui[name], nil)
+    end
+    local legacyView = csp.new(legacy.ui, vec2, rgbm)
+    t.equal(legacyView.iconVisible(), true)
+    legacyView.title("雷达", "radar", filename)
+    t.equal(table.concat(images[4], "/"), "plain/" .. filename .. "/26/26/1")
+    t.equal(asyncCalls, 2)
   end,
 
   styledCardsAndWidgetsFitBothWindowWidths = function(t)
