@@ -11,6 +11,11 @@ function download.prepare(adapter, mirrorClient, route, app, options, callback)
     currentStage = stage
     if options.progress then options.progress({ stage = stage, label = label, cancellable = true }) end
   end
+  local function nextStage(stage, label)
+    progress(stage, label)
+    if active() and options.nextFrame then options.nextFrame() end
+    return active()
+  end
   local function complete(prepared, err, diagnostics)
     stopped = true
     callback(prepared, err, diagnostics)
@@ -21,8 +26,7 @@ function download.prepare(adapter, mirrorClient, route, app, options, callback)
   local cancel = mirrorClient.fetchWithMirrors(route.source, app, route.mirrors, function(response, err, diagnostics)
     if not active() then return end
     if not response then return complete(nil, err, diagnostics) end
-    progress("extracting", "Preparing files")
-    if not active() then return end
+    if not nextStage("extracting", "Preparing files") then return end
     local prepared
     prepared, err = archive.prepare(adapter.fs, app, response.body, options.limits, options.checkpoint)
     if not prepared then return complete(nil, err, diagnostics) end
@@ -33,8 +37,9 @@ function download.prepare(adapter, mirrorClient, route, app, options, callback)
     onAttempt = downloading,
     schedule = options.schedule,
     validate = function(body)
-      progress("verifying", "Verifying archive")
-      if active() then return archive.verify(adapter, app, body, options.limits, options.checkpoint) end
+      if nextStage("verifying", "Verifying archive") then
+        return archive.verify(adapter, app, body, options.limits, options.checkpoint)
+      end
       return nil, "cancelled"
     end,
   })

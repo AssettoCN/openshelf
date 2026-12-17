@@ -3,6 +3,7 @@ local installFixture = require("fake_install")
 local fixture = require("fake_network")
 local json = require("lib/json")
 local ui = require("lib/ui")
+local csp = require("lib/ui_csp")
 
 local radar, flashlight = "csp-radar", "csp-flashlight"
 local function noop() end
@@ -102,6 +103,73 @@ return {
     t.equal(app.state.installed[radar].version, raw.version)
     t.equal(app.state.feedback.text, "插件已安装。")
     t.equal(installFixture.count(fake, "noticeNewApp", radar), 1)
+  end,
+
+  installAndUpdateRenderEachStageAfterTheDownloadCallback = function(t)
+    for _, kind in ipairs({ "install", "update" }) do
+      local fake = installFixture.new()
+      local raw = fixture.app(radar, "1.1.0")
+      local filename = raw.install_target .. "/csp-radar.lua"
+      local source = "function script.windowMain() return 'new' end"
+      local old = kind == "update" and "previous app" or nil
+      if old then
+        fake.put(filename, old)
+        fake.installed({ [radar] = installFixture.record(radar, { filename }) })
+      end
+      fake.serveArchive(raw, fake.zip(installFixture.runnable(raw, { [filename] = source })))
+      fake.routes[raw.download_url].delay = true
+      fake.routes[fake.source.url] = { body = assert(json.encode(fixture.index(fake.source, { raw }))) }
+      fake.files["defaults.json"] = assert(json.encode({ defaultRegistry = fake.source, defaultMirrors = fake.mirrors }))
+      local app = controller.new(fake.adapter, { frameClock = function() return 0 end })
+      app.start()
+      if old then app.actions.setTab("installed") end
+
+      local labels, bars, selected
+      local function vec2(x, y) return { x = x, y = y } end
+      local function rgbm(r, g, b, a) return { r, g, b, a } end
+      local draw = ui.renderer(csp.new({
+        availableSpaceX = function() return 300 end,
+        getCursor = function() return vec2(12, 40) end,
+        time = function() return 0.3 end,
+        drawRectFilled = noop,
+        dummy = function(size) if size.y == 4 then bars = bars + 1 end end,
+        progressBar = function() error("the transfer has no byte count") end,
+        textWrapped = function(label) labels[label] = true end,
+        button = function(label)
+          local id = label:match("###(.+)$")
+          labels[id] = true
+          return id == selected
+        end,
+      }, vec2, rgbm))
+      local function render(click)
+        labels, bars, selected = {}, 0, click
+        draw(app.state, app.actions)
+      end
+      local function checkStage(label, cancellable)
+        render()
+        t.equal(labels[label], true)
+        t.equal(bars, 1)
+        t.equal(labels["cancel/" .. radar], cancellable and true or nil)
+        t.equal(fake.bytes(filename), old)
+      end
+
+      render(kind .. "/" .. radar)
+      t.equal(#fake.pending, 1)
+      checkStage("下载中", true)
+      fake.release()
+      checkStage("下载中", true)
+      for _, label in ipairs({ "校验中", "解压中", "写入中" }) do
+        app.updateFrame()
+        checkStage(label, label ~= "写入中")
+      end
+      app.updateFrame()
+      render()
+      t.equal(bars, 0)
+      t.equal(app.state.progress[radar], nil)
+      t.equal(app.state.installed[radar].version, raw.version)
+      t.equal(fake.bytes(filename), source)
+      t.equal(app.state.feedback.text, old and "插件已更新。" or "插件已安装。")
+    end
   end,
 
   initialSyncMapsStateAndKeepsUiChoices = function(t)

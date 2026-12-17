@@ -84,6 +84,30 @@ return {
     t.equal(result.record.sha256, app.whole_sha256)
   end,
 
+  concurrentScheduledDownloadsKeepBothInstallRecords = function(t)
+    local fake = fixture.new()
+    local radar = release(fake)
+    local torch = fixture.app("csp-flashlight")
+    fake.serveArchive(torch, fake.zip(fixture.runnable(torch, {})))
+    fake.routes[radar.download_url].delay = true
+    fake.routes[torch.download_url].delay = true
+    local client = fake.client({ radar, torch }, { frameClock = function() return 0 end })
+    local results = {}
+    local function done(appId)
+      return function(result, err) results[appId] = assert(result, err) end
+    end
+    client.install(radar.id, done(radar.id))
+    client.install(torch.id, done(torch.id))
+    fake.release(2)
+    fake.release()
+    for _ = 1, 12 do client.updateFrame() end
+    t.equal(results[radar.id].status, "installed")
+    t.equal(results[torch.id].status, "installed")
+    local snapshot = client.snapshot()
+    t.equal(snapshot.installed[radar.id].sha256, radar.whole_sha256)
+    t.equal(snapshot.installed[torch.id].sha256, torch.whole_sha256)
+  end,
+
   sourceZipRecordsComputedHashAndMissingNoticeWarns = function(t)
     local fake = fixture.new()
     local app = fixture.app(id)

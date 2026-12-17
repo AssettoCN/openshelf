@@ -44,10 +44,9 @@ function transaction.new(fs)
     return true
   end
 
-  function job.rollback(checkpoint)
+  function job.rollback()
     local errors = {}
     for i = #journal, 1, -1 do
-      if checkpoint then checkpoint() end
       local change = journal[i]
       local ok, err
       if change.previous ~= nil then

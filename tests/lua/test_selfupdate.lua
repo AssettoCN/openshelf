@@ -110,23 +110,40 @@ return {
     for name in pairs(fake.disk) do assert(not name:find(result.backupPath .. "/new-", 1, true)) end
   end,
 
-  scheduledUpdateSpreadsDiskWorkAndRollsBackAcrossFrames = function(t)
+  scheduledUpdateSlicesStagingAndCommitsOrRollsBackInOneFrame = function(t)
     for _, failManifest in ipairs({ false, true }) do
       local fake, descriptor, files = setup(t, true)
       local previous = {}
       for name, record in pairs(fake.disk) do previous[name] = record.bytes end
-      local elapsed = slowFilesystem(fake)
-      local wall = 0
-      local function clock() return wall + elapsed() end
+      local clock = slowFilesystem(fake)
       local frame, watching = 0, false
-      local staged, live, restored, cleaned = {}, {}, {}, {}
+      local staged = {}
+      local commitFrame, manifestFrame, rollbackFrame, releasedFrame
+      local liveWrites, cleanups, restored = 0, 0, 0
       fake.fail = function(action, name)
         if action == "pauseFilesWatching" then watching = name end
         if action == "exclusive" and name ~= fixture.lockPath then staged[frame] = true end
-        if action == "write" and name ~= fixture.manifestPath then live[frame] = watching end
-        if action == "write" and name == fixture.manifestPath then return failManifest end
-        if action == "delete" and name:sub(1, #root) == root then restored[frame] = watching end
-        if action == "delete" and name:find("/new-", 1, true) then cleaned[frame] = watching end
+        if action == "write" and name ~= fixture.manifestPath then
+          commitFrame = commitFrame or frame
+          t.equal(frame, commitFrame)
+          t.equal(watching, true)
+          liveWrites = liveWrites + 1
+        end
+        if action == "write" and name == fixture.manifestPath then
+          manifestFrame = frame
+          return failManifest
+        end
+        if action == "delete" and name:sub(1, #root) == root then
+          rollbackFrame = frame
+          t.equal(watching, true)
+          restored = restored + 1
+        end
+        if action == "delete" and name:find("/new-", 1, true) then
+          t.equal(frame, commitFrame)
+          t.equal(watching, true)
+          cleanups = cleanups + 1
+        end
+        if action == "delete" and name == fixture.lockPath then releasedFrame = frame end
       end
       local client = fake.client({}, { frameClock = clock }, descriptor)
       local result, failure, finished
@@ -134,16 +151,18 @@ return {
       assert(fake.bytes(fixture.lockPath))
       t.equal(client.snapshot().progress.openshelf.stage, "downloading")
       t.equal(next(staged), nil)
-      t.equal(next(live), nil)
+      t.equal(liveWrites, 0)
 
       local sawStaging, sawWriting
       for i = 1, 200 do
         frame = i
-        wall = wall + 0.1
         local start = clock()
         client.updateFrame()
-        assert(clock() - start < 0.025, "too much simulated filesystem work in one frame")
         if finished then break end
+        assert(clock() - start < 0.025, "too much simulated filesystem work before commit")
+        t.equal(liveWrites, 0)
+        t.equal(fake.bytes(fixture.manifestPath), previous[fixture.manifestPath])
+        for name in pairs(files) do t.equal(fake.bytes(name), previous[name]) end
         assert(fake.bytes(fixture.lockPath))
         local transfer = client.snapshot().progress.openshelf
         if transfer.stage == "staging" and not sawStaging then
@@ -155,23 +174,23 @@ return {
         end
       end
       assert(finished and sawStaging and sawWriting)
-      local function checkFrames(frames)
-        local first = assert(next(frames))
-        assert(next(frames, first), "work ran in a single frame")
-        for _, protected in pairs(frames) do t.equal(protected, true) end
-      end
-      checkFrames(staged)
-      checkFrames(live)
-      checkFrames(cleaned)
-      assert(fixture.count(fake, "pauseFilesWatching", true) > 1)
+      assert(next(staged, assert(next(staged))), "staging ran in a single frame")
+      assert(liveWrites > 1 and cleanups > 1)
+      t.equal(commitFrame, frame)
+      t.equal(manifestFrame, frame)
+      t.equal(releasedFrame, frame)
+      t.equal(fixture.count(fake, "pauseFilesWatching"), 2)
       t.equal(watching, false)
       t.equal(fake.bytes(fixture.lockPath), nil)
       if failManifest then
-        checkFrames(restored)
+        assert(restored > 1)
+        t.equal(rollbackFrame, frame)
         t.reject("manifest", result, failure)
         for name, bytes in pairs(previous) do t.equal(fake.bytes(name), bytes) end
         for name in pairs(fake.disk) do assert(previous[name], "rollback left " .. name) end
         t.equal(fixture.count(fake, "restartApp"), 0)
+        fake.fail = nil
+        assert(fixture.operation(fake.client({}, nil, descriptor), "selfUpdate"))
       else
         assert(result, failure)
         for name, bytes in pairs(files) do t.equal(fake.bytes(name), bytes) end
@@ -214,8 +233,10 @@ return {
     response.body, response.delay = bytes, true
     descriptor.size, descriptor.whole_sha256 = #bytes, hash.sha256(bytes)
     -- The native probe succeeds but hashing the downloaded body uses the fallback.
+    local hashAttempts = 0
     fake.adapter.checksum = runtime.new({ ac = { checksumSHA256 = function(input)
       if input == "a\0b" then return hash.sha256(input) end
+      hashAttempts = hashAttempts + 1
       return nil
     end } }).checksum
     local clock = 0
@@ -230,6 +251,10 @@ return {
     t.equal(client.snapshot().progress.openshelf.stage, "downloading")
     client.updateFrame()
     t.equal(client.snapshot().progress.openshelf.stage, "verifying")
+    t.equal(hashAttempts, 0)
+    client.updateFrame()
+    t.equal(client.snapshot().progress.openshelf.stage, "verifying")
+    t.equal(hashAttempts, 1)
     t.equal(completions, 0)
     assert(cancel())
     client.updateFrame()
