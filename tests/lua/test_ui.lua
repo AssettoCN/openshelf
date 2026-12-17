@@ -570,6 +570,78 @@ return {
     t.equal(asyncCalls, 2)
   end,
 
+  nativeCdataEnablesCardsAndBothIconPaths = function(t)
+    local ffi = require("ffi")
+    local point = ffi.typeof("struct { float x, y; }")
+    local pointGetter = ffi.typeof("const $ *(*)(void)", point)
+    local cursor, lastItem = point(12, 12), point(328, 88)
+    local callbacks, nativeCalls = {}, 0
+    local function bind(signature, fn)
+      local callback = ffi.cast(signature, function()
+        nativeCalls = nativeCalls + 1
+        return fn()
+      end)
+      callbacks[#callbacks + 1] = callback
+      return callback
+    end
+
+    local cardFills, groups, images, circles, dividers = 0, 0, 0, 0, 0
+    local wrappedAt, title
+    local filename = "apps/lua/example/icon.png"
+    local function noop() end
+    local native = {
+      getCursor = bind(pointGetter, function() return cursor end),
+      getCursorX = bind("float (*)(void)", function() return cursor.x end),
+      availableSpaceX = bind("float (*)(void)", function() return 316 end),
+      endGroup = bind("void (*)(void)", function() groups = groups - 1 end),
+      itemRectMax = bind(pointGetter, function() return lastItem end),
+      beginGroup = function() groups = groups + 1 end,
+      setCursorX = noop, offsetCursorY = noop, dummy = noop, drawLine = noop,
+      drawRectFilled = function(_, _, _, radius)
+        if radius == 14 then cardFills = cardFills + 1 end
+      end,
+      isImageReady = function(path) return path == filename end,
+      drawImageRounded = function(path)
+        t.equal(path, filename)
+        images = images + 1
+      end,
+      drawCircle = function() circles = circles + 1 end,
+      separator = function() dividers = dividers + 1 end,
+      textWrapped = function(value, wrap) title, wrappedAt = value, wrap end,
+    }
+
+    local adapter = runtime.new({ ui = native })
+    local view = csp.new(adapter.ui, vec2, rgbm)
+    t.equal(nativeCalls, 0)
+    t.equal(view.iconVisible(), true)
+    for _, image in ipairs({ filename, "apps/lua/example/missing.png" }) do
+      view.panel(function()
+        view.card("radar", false, function() view.title("Radar", "radar", image) end)
+      end)
+      t.equal(groups, 0)
+      t.equal(wrappedAt, 316)
+    end
+    t.equal(cardFills, 1)
+    t.equal(images, 1)
+    t.equal(circles, 2)
+    t.equal(dividers, 0)
+
+    native.getCursor = nil
+    native.availableSpaceX = ffi.new("uint64_t", 316)
+    local fallback = csp.new(runtime.new({ ui = native }).ui, vec2, rgbm)
+    local callsBeforeFallback = nativeCalls
+    t.equal(fallback.iconVisible(), false)
+    fallback.card("radar", false, function() fallback.title("Radar fallback", "radar", filename) end)
+    t.equal(dividers, 1)
+    t.equal(title, "Radar fallback")
+    t.equal(wrappedAt, nil)
+    t.equal(cardFills, 1)
+    t.equal(images, 1)
+    t.equal(circles, 2)
+    t.equal(nativeCalls, callsBeforeFallback)
+    for _, callback in ipairs(callbacks) do callback:free() end
+  end,
+
   styledCardsAndWidgetsFitBothWindowWidths = function(t)
     for _, windowWidth in ipairs({ 340, 280 }) do
       local left, right, pad = 12, windowWidth - 12, 12

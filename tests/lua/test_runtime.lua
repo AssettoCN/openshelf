@@ -70,6 +70,45 @@ return {
     t.equal(adapter.checksum.sha256("malformed"), hash.sha256("malformed"))
   end,
 
+  nativeUiFunctionsAreCollectedWithoutCallingThem = function(t)
+    local ffi = require("ffi")
+    ffi.cdef("int abs(int value);")
+    local native = ffi.C.abs
+    local calls = 0
+    local callback = ffi.cast("float (*)(void)", function()
+      calls = calls + 1
+      return 316
+    end)
+    local function unexpectedMetamethod() error("capability detection used a cdata metamethod") end
+    local record = ffi.metatype("struct { int value; }", { __tostring = unexpectedMetamethod, __eq = unexpectedMetamethod })
+    local unsupported = {
+      header = record(),
+      drawRect = ffi.new("uint64_t", 1),
+      dummy = ffi.cast("void *", callback),
+      endGroup = ffi.cast("void (*)(void)", nil),
+      drawCircle = ffi.new("void (*[1])(void)"),
+      itemRectMax = ffi.typeof("void (*)(void)"),
+    }
+    local ui = { getCursorX = native, availableSpaceX = callback, text = noop }
+    for name, value in pairs(unsupported) do ui[name] = value end
+    local adapter = runtime.new({ ui = ui, clock = { now = callback } })
+    t.equal(calls, 0)
+    for _, name in ipairs({ "getCursorX", "availableSpaceX", "text" }) do
+      t.equal(adapter.capabilities.ui[name], true)
+      t.equal(adapter.ui[name], ui[name])
+    end
+    for name in pairs(unsupported) do
+      t.equal(adapter.capabilities.ui[name], false)
+      t.equal(adapter.ui[name], nil)
+      t.reject("ui." .. name .. " is unavailable", adapter.call("ui", name))
+    end
+    t.equal(adapter.capabilities.clock.now, false)
+    t.equal(adapter.call("ui", "getCursorX", -12), 12)
+    t.equal(adapter.call("ui", "availableSpaceX"), 316)
+    t.equal(calls, 1)
+    callback:free()
+  end,
+
   missingOptionalAndInvalidCapabilities = function(t)
     local adapter = runtime.new({
       web = { get = noop, request = true },
