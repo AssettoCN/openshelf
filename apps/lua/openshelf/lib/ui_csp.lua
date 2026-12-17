@@ -343,8 +343,18 @@ function backend.new(ui, vec2, rgbm)
   end
 
   function view.progress(fraction)
-    if ui.progressBar and vec2 and width() > 0 then
-      withColors(progressColors, function() ui.progressBar(fraction, vec2(width(), 4), "") end)
+    local barWidth, height = width(), 4
+    if barWidth <= 0 then return end
+    if fraction ~= nil and ui.progressBar and vec2 then
+      withColors(progressColors, function() ui.progressBar(fraction, vec2(barWidth, height), "") end)
+    elseif fraction == nil and canDraw then
+      local start = ui.getCursor()
+      local segment = barWidth * 0.28
+      local phase = (ui.time and ui.time() or 0.5) % 1.2 / 1.2
+      local x = start.x + (barWidth - segment) * (1 - math.abs(2 * phase - 1))
+      ui.drawRectFilled(start, vec2(start.x + barWidth, start.y + height), colors.rule, height / 2)
+      ui.drawRectFilled(vec2(x, start.y), vec2(x + segment, start.y + height), colors.accent, height / 2)
+      ui.dummy(vec2(barWidth, height))
     end
   end
 

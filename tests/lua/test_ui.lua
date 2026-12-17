@@ -188,6 +188,49 @@ return {
     t.equal(fake.render(state, actions).search, "搜索插件，比如「雷达」")
   end,
 
+  downloadDrawsAnAnimatedBarWithoutAPercentage = function(t)
+    local state, fake = fixture()
+    local time, rectangles, reserved, cancelled = 0, {}, nil, nil
+    local native = fake.native
+    native.getCursor = function() return vec2(12, 40) end
+    native.drawRectFilled = function(first, last)
+      if last.y - first.y == 4 then rectangles[#rectangles + 1] = { first = first, last = last } end
+    end
+    native.dummy = function(size) if size.y == 4 then reserved = size end end
+    native.time = function() return time end
+    fake.renderer = ui.renderer(csp.new(native, vec2, rgbm))
+    local actions = ui.newActions(state, {
+      cancelUpdate = function(appId) cancelled = appId end,
+      cancelSelfUpdate = function() cancelled = "companion" end,
+    })
+    state.progress[flashlight] = { stage = "downloading", label = "下载中", cancellable = true }
+    local shown = fake.render(state, actions)
+    t.equal(shown["下载中"], "wrapped")
+    t.equal(shown["cancel/" .. flashlight], "取消下载")
+    t.equal(shown.progress, nil)
+    for label in pairs(shown) do assert(not label:match("^%d+%%$")) end
+    t.equal(#rectangles, 2)
+    t.equal(reserved.y, 4)
+    t.equal(rectangles[1].last.x - rectangles[1].first.x, reserved.x)
+
+    time = 0.3
+    fake.click["cancel/" .. flashlight] = true
+    fake.render(state, actions)
+    t.equal(cancelled, flashlight)
+    assert(rectangles[4].first.x > rectangles[2].first.x)
+    assert(rectangles[4].last.x <= rectangles[3].last.x)
+
+    state.progress[flashlight] = nil
+    state.selfUpdate = { version = "1.2.3", pending = true,
+      progress = { stage = "downloading", label = "下载中", cancellable = true } }
+    fake.click["cancel-companion"] = true
+    shown = fake.render(state, actions)
+    t.equal(shown["cancel-companion"], "取消下载")
+    t.equal(shown.progress, nil)
+    t.equal(cancelled, "companion")
+    t.equal(#rectangles, 6)
+  end,
+
   companionUpdateSwitchesFromOfferToTransfer = function(t)
     local state, fake = fixture()
     state.selfUpdate = { version = "1.2.3" }

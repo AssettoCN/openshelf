@@ -8,6 +8,7 @@ local ui = {
 local connectionLabels = { offline = "离线", online = "在线", syncing = "同步中" }
 local connectionTones = { online = "success", syncing = "warning" }
 local transferTones = { failed = "danger", cancelled = "muted", complete = "success" }
+local activeStages = { downloading = true, verifying = true, extracting = true, staging = true, writing = true }
 local mirrorNames = { ghfast = "GHFast", ["gh-proxy"] = "GH Proxy",
   ["jsdelivr-fastly"] = "jsDelivr / Fastly", ["github-direct"] = "GitHub 直连" }
 local icons = { ["csp-radar"] = "radar", ["csp-flashlight"] = "flashlight" }
@@ -32,6 +33,17 @@ local function appName(record, item)
   return item and item.name or record and record.name or "未命名插件"
 end
 
+local function drawProgress(view, transfer, percentTone)
+  local fraction = transfer.fraction
+  if type(fraction) == "number" and fraction == fraction then
+    fraction = math.max(0, math.min(1, fraction))
+    if percentTone then view.text(("%d%%"):format(math.floor(fraction * 100 + 0.5)), percentTone, "mono") end
+    view.progress(fraction)
+  elseif activeStages[transfer.stage] then
+    view.progress()
+  end
+end
+
 local function drawApp(view, state, actions, id, item, detailed)
   local record = state.installed and state.installed[id]
   local update = record and state.updates[id]
@@ -52,12 +64,7 @@ local function drawApp(view, state, actions, id, item, detailed)
     if detailed and item.summary then view.text(item.summary) end
     versionLine(view, record and record.version, update or (not record and item and item.version))
     if transfer then
-      local fraction = transfer.fraction
-      if type(fraction) == "number" and fraction == fraction then
-        fraction = math.max(0, math.min(1, fraction))
-        view.text(("%d%%"):format(math.floor(fraction * 100 + 0.5)), transferTone, "mono")
-        view.progress(fraction)
-      end
+      drawProgress(view, transfer, transferTone)
       if transfer.cancellable ~= false then
         buttons(view, control("取消下载", "cancel/" .. id, "outline", available.cancelUpdate, actions.cancelUpdate, id))
       end
@@ -198,7 +205,7 @@ local function drawSelfUpdate(view, state, actions)
     if update.pending or update.progress then
       local transfer = update.progress or {}
       view.text(transfer.label or "正在更新伴侣…", transferTones[transfer.stage] or "warning")
-      if transfer.fraction then view.progress(transfer.fraction) end
+      drawProgress(view, transfer)
       if actions.available.cancelSelfUpdate and transfer.cancellable == true then
         buttons(view, control("取消下载", "cancel-companion", "outline", true, actions.cancelSelfUpdate))
       end

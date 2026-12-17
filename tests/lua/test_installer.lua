@@ -13,10 +13,14 @@ end
 return {
   installWritesManifestAfterPayload = function(t)
     local fake = fixture.new()
-    local stages = {}
+    local stages, fractions = {}, {}
     local app = release(fake)
     local client = fake.client({ app }, { onState = function(state)
-      if state.progress[id] then stages[#stages + 1] = state.progress[id].stage end
+      local transfer = state.progress[id]
+      if transfer then
+        stages[#stages + 1] = transfer.stage
+        fractions[#fractions + 1] = tostring(transfer.fraction)
+      end
     end })
     t.equal(client.snapshot().status[id], "not_installed")
     local result = assert(fixture.operation(client, "install", id))
@@ -38,6 +42,7 @@ return {
     t.equal(writes[1], target .. "lib/data.lua")
     t.equal(writes[#writes], fixture.manifestPath)
     t.equal(table.concat(stages, ","), "downloading,verifying,extracting,writing,complete")
+    t.equal(table.concat(fractions, ","), "nil,nil,nil,nil,1")
   end,
 
   sizeAndDigestFailuresLeaveInstalledDiskUntouched = function(t)
@@ -54,6 +59,53 @@ return {
     app.whole_sha256 = nil
     t.reject("whole_sha256", fixture.operation(client, "install", id))
     t.equal(#fake.requests, 2)
+  end,
+
+  showsDownloadingAgainWhileRetryingAnInvalidMirror = function(t)
+    local fake = fixture.new()
+    local app = release(fake)
+    table.insert(fake.mirrors, 1, { id = "prefix", baseUrl = "https://ghfast.top", priority = 5,
+      region = "CN", enabled = true, mode = "prefix" })
+    fake.routes["https://ghfast.top/" .. app.download_url] = { body = string.rep("x", app.size), delay = true }
+    fake.routes[app.download_url].delay = true
+    local client = fake.client({ app })
+    local result, failure
+    client.install(id, function(value, err) result, failure = value, err end)
+    t.equal(client.snapshot().progress[id].stage, "downloading")
+    fake.release()
+    local retry = client.snapshot().progress[id]
+    t.equal(retry.stage, "downloading")
+    t.equal(retry.fraction, nil)
+    t.equal(retry.cancellable, true)
+    t.equal(#fake.requests, 2)
+    t.equal(fixture.count(fake, "write"), 0)
+    fake.release()
+    assert(result, failure)
+    t.equal(result.record.sha256, app.whole_sha256)
+  end,
+
+  concurrentScheduledDownloadsKeepBothInstallRecords = function(t)
+    local fake = fixture.new()
+    local radar = release(fake)
+    local torch = fixture.app("csp-flashlight")
+    fake.serveArchive(torch, fake.zip(fixture.runnable(torch, {})))
+    fake.routes[radar.download_url].delay = true
+    fake.routes[torch.download_url].delay = true
+    local client = fake.client({ radar, torch }, { frameClock = function() return 0 end })
+    local results = {}
+    local function done(appId)
+      return function(result, err) results[appId] = assert(result, err) end
+    end
+    client.install(radar.id, done(radar.id))
+    client.install(torch.id, done(torch.id))
+    fake.release(2)
+    fake.release()
+    for _ = 1, 12 do client.updateFrame() end
+    t.equal(results[radar.id].status, "installed")
+    t.equal(results[torch.id].status, "installed")
+    local snapshot = client.snapshot()
+    t.equal(snapshot.installed[radar.id].sha256, radar.whole_sha256)
+    t.equal(snapshot.installed[torch.id].sha256, torch.whole_sha256)
   end,
 
   sourceZipRecordsComputedHashAndMissingNoticeWarns = function(t)

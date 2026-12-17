@@ -17,9 +17,10 @@ function plan.overlaps(a, b)
   return path.caseKey(a) == path.caseKey(b) or plan.under(a, b) or plan.under(b, a)
 end
 
-function plan.snapshots(fs, record, target, blocked)
+function plan.snapshots(fs, record, target, blocked, checkpoint)
   local files, byKey = {}, {}
   for _, filename in ipairs(record and record.files or {}) do
+    if checkpoint then checkpoint() end
     if not plan.under(filename, target) or blocked(filename) then
       return nil, "installed ownership record contains a path outside its managed files"
     end
@@ -46,7 +47,7 @@ function plan.checkTarget(model, id, target)
   return true
 end
 
-function plan.install(fs, model, app, prepared, blocked, adopt)
+function plan.install(fs, model, app, prepared, blocked, adopt, checkpoint)
   local record = model.apps[app.id]
   local target = app.install_target
   if record and path.caseKey(plan.target(app.id, record)) ~= path.caseKey(target) then
@@ -54,7 +55,7 @@ function plan.install(fs, model, app, prepared, blocked, adopt)
   end
   local ok, err = plan.checkTarget(model, app.id, target)
   if not ok then return nil, err end
-  local backups, before = plan.snapshots(fs, record, target, blocked)
+  local backups, before = plan.snapshots(fs, record, target, blocked, checkpoint)
   if not backups then return nil, before end
   local job = { deletes = {}, writes = {}, backups = backups }
   local after = {}
@@ -62,6 +63,7 @@ function plan.install(fs, model, app, prepared, blocked, adopt)
   local descriptor = path.caseKey(target .. "/manifest.ini")
 
   for _, filename in ipairs(prepared.files) do
+    if checkpoint then checkpoint() end
     if not plan.under(filename, target) or blocked(filename) then return nil, "archive touches companion state or an unrelated path" end
     local key = path.caseKey(filename)
     after[key] = filename

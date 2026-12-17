@@ -213,7 +213,7 @@ function controller.new(adapter, options)
     if not inventory then note("无法读取伴侣文件清单，自更新暂不可用。") end
     catalogClient = (options.newCatalog or catalog.new)(adapter, defaults)
     engineClient, err = (options.newEngine or engine.new)(adapter, defaults, {
-      onState = mapSnapshot, companionFiles = inventory,
+      onState = mapSnapshot, companionFiles = inventory, frameClock = options.frameClock,
     })
     if engineClient then
       mapSnapshot(engineClient.snapshot())
@@ -267,6 +267,9 @@ function controller.new(adapter, options)
     if started then return end
     started = true
     sync()
+  end
+  function app.updateFrame()
+    if engineClient then engineClient.updateFrame() end
   end
   return app
 end

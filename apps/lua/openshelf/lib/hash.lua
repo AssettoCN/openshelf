@@ -70,10 +70,14 @@ local function wordBytes(word, littleEndian)
   return string.char(d, c, b, a)
 end
 
-local function eachBlock(bytes, littleEndian, process)
+local function eachBlock(bytes, littleEndian, process, checkpoint)
   local length = #bytes
   local tailLength = length % 64
-  for i = 1, length - tailLength, 64 do process(bytes, i) end
+  for i = 1, length - tailLength, 64 do
+    -- Check time every 16 blocks, including when Lua bit operations are unavailable.
+    if checkpoint and (i - 1) % 1024 == 0 then checkpoint() end
+    process(bytes, i)
+  end
 
   local low = wordBytes(length * 8 % wordSize, littleEndian)
   local high = wordBytes(floor(length * 8 / wordSize), littleEndian)
@@ -133,7 +137,7 @@ end
 
 local function makeSha256(bitops)
   local band, bxor, rshift, ror = bitops.band, bitops.bxor, bitops.rshift, bitops.ror
-  return function(bytes)
+  return function(bytes, checkpoint)
     if type(bytes) ~= "string" then return nil, "SHA-256 input must be a byte string" end
     local state = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
     local words = {}
@@ -159,7 +163,7 @@ local function makeSha256(bitops)
       state[3], state[4] = (state[3] + c) % wordSize, (state[4] + d) % wordSize
       state[5], state[6] = (state[5] + e) % wordSize, (state[6] + f) % wordSize
       state[7], state[8] = (state[7] + g) % wordSize, (state[8] + h) % wordSize
-    end)
+    end, checkpoint)
     return hex(state, false)
   end
 end
