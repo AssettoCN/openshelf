@@ -6,34 +6,30 @@ local icons = require("lib/icons")
 local json = require("lib/json")
 local ui = require("lib/ui")
 local cspUi = require("lib/ui_csp")
+local fakeUi = require("fake_ui")
 
 local cache = "apps/lua/openshelf/cache/icons/"
 local url = "https://github.com/Example/demo/icon.png?key=private"
 
 local function nativeView()
   local view = { images = {}, geometry = 0, ready = true, visible = true, textureChecks = 0 }
-  local function vec2(x, y) return { x = x, y = y } end
-  local function noop() end
-  local native = {
-    availableSpaceX = function() return 316 end, getCursor = function() return vec2(0, 0) end,
-    drawRectFilled = noop, drawRect = noop, drawLine = noop, dummy = noop,
-    drawCircle = function() view.geometry = view.geometry + 1 end,
-    rectVisible = function() return view.visible end,
-    isImageReady = function()
-      view.textureChecks = view.textureChecks + 1
-      return view.ready
-    end,
-    imageState = function() return view.ready and "ready" or "missing" end,
-    drawImage = function(filename, top, bottom)
-      assert(bottom.x - top.x == 26 and bottom.y - top.y == 26)
-      view.images[#view.images + 1] = filename
-    end,
-    textWrapped = noop,
-  }
-  local render = ui.renderer(cspUi.new(native, vec2, noop))
+  local fake = fakeUi.new()
+  local native = fake.native
+  native.drawCircle = function() view.geometry = view.geometry + 1 end
+  native.rectVisible = function() return view.visible end
+  native.isImageReady = function()
+    view.textureChecks = view.textureChecks + 1
+    return view.ready
+  end
+  native.imageState = function() return view.ready and "ready" or "missing" end
+  native.drawImage = function(filename, top, bottom)
+    assert(bottom.x - top.x == 38 and bottom.y - top.y == 38)
+    view.images[#view.images + 1] = filename
+  end
+  local render = ui.renderer(cspUi.new(native, fakeUi.vec2, fakeUi.rgbm))
   function view.render(app)
     view.images, view.geometry = {}, 0
-    render(app.state, app.actions)
+    fake.frame(function() render(app.state, app.actions) end)
   end
   return view
 end

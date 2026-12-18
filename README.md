@@ -8,7 +8,7 @@ OpenShelf 是开源的 Assetto Corsa（神力科莎）Lua 插件商店伴侣客�
 
 - **Public v1 Contracts (`contracts/`):** JSON Schema (Draft 2020-12), versioned static security rules, canonical examples, validator, and test suite. / 公开 v1 契约（JSON Schema 2020-12、静态安全规则、标准示例与自动化校验）。
 - **Normative Specification (`docs/contract-v1.md`):** 1 App = 1 GitHub repo (`source_zip`) or 1 standard Release `.zip` (`release_zip`), CN-first mirror fallback, zero `api.github.com` requests from the companion, Phase 1 `lua_app` only. / 规范文档：单应用对应独立仓库或标准 Release 压缩包，国内优先镜像回退，客户端零 `api.github.com` 请求，一期仅支持 `lua_app`。
-- **Lua Companion**. The Pit Lane v2 interface connects catalog sync, installation, and updates to CSP. See the [companion README](apps/lua/openshelf/README.md) for the build and offline tests. / CSP Lua 伴侣已接入目录同步、安装与更新，构建和离线测试见伴侣说明。
+- **Lua Companion**. The widescreen store supports catalog discovery, installation, and hot updates on CSP 0.3.1 build 4302 and newer. / 宽屏 Lua 伴侣支持目录浏览、安装与热更新，最低要求 CSP 0.3.1 build 4302。[Build and offline tests](apps/lua/openshelf/README.md)
 - **Live Catalog API:** Served at `https://openshelf.acmods.cn/api/v1/index.json` (the legacy `openshelf-index` Git catalog repo is retired). / 实时索引由平台 API 提供，旧版 Git 索引仓库已退役。
 
 ## Catalog compatibility / 索引兼容性

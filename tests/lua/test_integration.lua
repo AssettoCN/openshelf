@@ -1,12 +1,25 @@
 local controller = require("lib/controller")
 local installFixture = require("fake_install")
 local fixture = require("fake_network")
+local fakeUi = require("fake_ui")
 local json = require("lib/json")
 local ui = require("lib/ui")
 local csp = require("lib/ui_csp")
 
 local radar, flashlight = "csp-radar", "csp-flashlight"
-local function noop() end
+
+local function renderWithNative(app)
+  local f = fakeUi.new()
+  local draw = ui.renderer(f.instrument(csp.new(f.native, fakeUi.vec2, fakeUi.rgbm)))
+  return function(id)
+    if id and not f.controls[id] then f.frame(function() draw(app.state, app.actions) end) end
+    local labels = f.frame(function() draw(app.state, app.actions) end, id)
+    local seen = {}
+    for label in pairs(labels) do seen[label] = true end
+    for key, control in pairs(f.controls) do seen[key] = control.label or true end
+    return seen, f.bars
+  end
+end
 
 local function harness(build)
   local fake = { reads = {}, syncs = {}, operations = {}, seen = {} }
@@ -22,8 +35,10 @@ local function harness(build)
     return bundle[filename]
   end } }
   local route = { source = source, sourceId = source.id, mirrors = { mirror } }
-  local radarApp = { id = radar, name = "目录雷达", summary = "实时目录介绍", version = "1.2.0", tags = { "mit" } }
-  local lightApp = { id = flashlight, name = "目录手电筒", version = "2.0.0" }
+  local radarApp = { id = radar, name = "目录雷达", summary = "实时目录介绍", version = "1.2.0",
+    tags = { "mit" }, category = "driving", github_stars = 0, downloads = 13, author = "AssettoCN", license = "MIT" }
+  local lightApp = { id = flashlight, name = "目录手电筒", version = "2.0.0",
+    category = {}, github_stars = -2, downloads = "9" }
   fake.result = { apps = { radarApp, lightApp, { id = "openshelf", name = "伴侣", version = "9.0.0" } },
     sources = { route }, bySource = { official = route }, diagnostics = {
       { status = "redirect_follow", host = "official.example", sourceId = "private-id", message = "secret token" },
@@ -60,22 +75,7 @@ local function harness(build)
       return installEngine
     end,
   })
-  local draw = ui.renderer({
-    panel = function(fn) fn() end, card = function(_, _, fn) fn() end,
-    text = function(label) fake.seen[label] = true end, title = function(label) fake.seen[label] = true end,
-    brand = noop, badges = noop, line = noop, progress = noop, input = function(_, _, value) return value end,
-    buttons = function(controls)
-      for _, control in ipairs(controls) do
-        fake.seen[control.id] = control.label
-        if control.id == fake.click then return control end
-      end
-    end,
-  })
-  function fake.render(clicked)
-    fake.seen, fake.click = {}, clicked
-    draw(fake.app.state, fake.app.actions)
-    return fake.seen
-  end
+  fake.render = renderWithNative(fake.app)
   return fake
 end
 
@@ -103,6 +103,67 @@ return {
     t.equal(app.state.installed[radar].version, raw.version)
     t.equal(app.state.feedback.text, "插件已安装。")
     t.equal(installFixture.count(fake, "noticeNewApp", radar), 1)
+    t.equal(#fake.posts, 0)
+  end,
+
+  appUpdatesReportEachCommitToItsCatalogSource = function(t)
+    local fake = installFixture.new()
+    fake.source.url = "https://primary.example/api/v1/index.json"
+    local function endpoint(id) return "https://primary.example/api/v1/apps/" .. id .. "/install-event" end
+    local function serve(id, version)
+      local item = fixture.app(id, version)
+      fake.serveArchive(item, fake.zip(installFixture.runnable(item, {})))
+      return item
+    end
+    local broken, skipped = "broken-app", "skipped-app"
+    local existing = {}
+    for _, id in ipairs({ radar, flashlight, broken, skipped }) do
+      local filename = "apps/lua/" .. id .. "/" .. id .. ".lua"
+      fake.put(filename, "function script.windowMain() end")
+      existing[id] = installFixture.record(id, { filename })
+    end
+    fake.installed(existing)
+    local function syncApps(...)
+      fixture.serve(fake, fake.source, { ... })
+    end
+    syncApps(serve(radar, "1.1.0"))
+    fake.files["defaults.json"] = assert(json.encode({ defaultRegistry = fake.source, defaultMirrors = fake.mirrors }))
+    local app = controller.new(fake.adapter)
+    app.start()
+    fake.routes[endpoint(radar)] = { delay = true, error = "private transport error" }
+    app.actions.startUpdate(radar)
+    t.equal(app.state.installed[radar].version, "1.1.0")
+    t.equal(app.state.feedback.text, "插件已更新。")
+    t.equal(#fake.posts, 1)
+    t.equal(fake.posts[1].url, endpoint(radar))
+    t.equal(#fake.pending, 1)
+    local feedback, logs = app.state.feedback, table.concat(app.state.diagnostics, "\n")
+    fake.release()
+    t.equal(app.state.feedback, feedback)
+    t.equal(table.concat(app.state.diagnostics, "\n"), logs)
+
+    local newRadar, newFlashlight = serve(radar, "2.0.0"), serve(flashlight, "2.0.0")
+    local invalidUpdate, runningUpdate = serve(broken, "2.0.0"), serve(skipped, "2.0.0")
+    fake.routes[invalidUpdate.download_url] = { status = 500 }
+    fake.running[skipped] = true
+    syncApps(newRadar, newFlashlight, invalidUpdate, runningUpdate)
+    app.actions.refresh()
+    fake.routes[endpoint(radar)] = { status = 503 }
+    fake.routes[endpoint(flashlight)] = { status = 204 }
+    app.actions.updateAll()
+    t.equal(app.state.feedback.text, "全部更新 · 成功 2 · 失败 1 · 跳过 1")
+    t.equal(#fake.posts, 3)
+    t.equal(fake.posts[2].url, endpoint(flashlight))
+    t.equal(fake.posts[3].url, endpoint(radar))
+    t.equal(app.state.installed[flashlight].version, "2.0.0")
+    t.equal(app.state.installed[radar].version, "2.0.0")
+    t.equal(app.state.installed[broken].version, "1.0.0")
+    t.equal(app.state.installed[skipped].version, "1.0.0")
+    app.actions.requestUninstall(radar)
+    app.actions.confirmUninstall()
+    t.equal(app.state.feedback.text, "插件已卸载。")
+    t.equal(#fake.posts, 3)
+    fixture.assertSafe(t, fake)
   end,
 
   installAndUpdateRenderEachStageAfterTheDownloadCallback = function(t)
@@ -124,32 +185,12 @@ return {
       app.start()
       if old then app.actions.setTab("installed") end
 
-      local labels, bars, selected
-      local function vec2(x, y) return { x = x, y = y } end
-      local function rgbm(r, g, b, a) return { r, g, b, a } end
-      local draw = ui.renderer(csp.new({
-        availableSpaceX = function() return 300 end,
-        getCursor = function() return vec2(12, 40) end,
-        time = function() return 0.3 end,
-        drawRectFilled = noop,
-        dummy = function(size) if size.y == 4 then bars = bars + 1 end end,
-        progressBar = function() error("the transfer has no byte count") end,
-        textWrapped = function(label) labels[label] = true end,
-        button = function(label)
-          local id = label:match("###(.+)$")
-          labels[id] = true
-          return id == selected
-        end,
-      }, vec2, rgbm))
-      local function render(click)
-        labels, bars, selected = {}, 0, click
-        draw(app.state, app.actions)
-      end
+      local render = renderWithNative(app)
       local function checkStage(label, cancellable)
-        render()
+        local labels, bars = render()
         t.equal(labels[label], true)
-        t.equal(bars, 1)
-        t.equal(labels["cancel/" .. radar], cancellable and true or nil)
+        t.equal(bars, 2)
+        t.equal(labels["cancel/" .. radar], cancellable and "取消" or nil)
         t.equal(fake.bytes(filename), old)
       end
 
@@ -163,7 +204,7 @@ return {
         checkStage(label, label ~= "写入中")
       end
       app.updateFrame()
-      render()
+      local _, bars = render()
       t.equal(bars, 0)
       t.equal(app.state.progress[radar], nil)
       t.equal(app.state.installed[radar].version, raw.version)
@@ -188,12 +229,12 @@ return {
     t.equal(state.catalogStatus, "loading")
     fake.app.actions.setTab("installed")
     fake.app.actions.setQuery("保留输入")
-    fake.app.actions.toggleAdvanced()
+    fake.app.actions.toggleDiagnostics()
     fake.syncs[1].done(fake.result)
     t.equal(fake.app.state, state)
     t.equal(state.tab, "installed")
     t.equal(state.query, "保留输入")
-    t.equal(state.advancedOpen, true)
+    t.equal(state.diagnosticsOpen, true)
     t.equal(state.connection, "online")
     t.equal(state.catalogStatus, "ready")
     t.equal(#state.items, 2)
@@ -201,6 +242,14 @@ return {
     t.equal(state.items[2].icon, "flashlight")
     t.equal(state.items[1].summary, "实时目录介绍")
     t.equal(state.items[1].tags[1], "mit")
+    t.equal(state.items[1].category, "driving")
+    t.equal(state.items[1].author, "AssettoCN")
+    t.equal(state.items[1].license, "MIT")
+    t.equal(state.items[1].github_stars, 0)
+    t.equal(state.items[1].downloads, 13)
+    t.equal(state.items[2].category, nil)
+    t.equal(state.items[2].github_stars, nil)
+    t.equal(state.items[2].downloads, nil)
     t.equal(state.installed[flashlight].name, "目录手电筒")
     t.equal(state.source.url, "https://official.example/index.json")
     t.equal(state.source.hostAllowlist[2], "github.com")
@@ -258,12 +307,12 @@ return {
     t.equal(fake.render()["伴侣有新版本 v1.1.0"], true)
     t.equal(fake.render("update-companion")["update-companion"], "更新伴侣")
     t.equal(fake.operations[1].action, "selfUpdate")
-    fake.render("update-companion")
+    fake.app.actions.startSelfUpdate()
     t.equal(#fake.operations, 1)
     fake.snapshot.progress.openshelf = { stage = "verifying", fraction = 0.4, cancellable = true }
     fake.onState(fake.snapshot)
     t.equal(state.selfUpdate.progress.label, "校验中")
-    t.equal(fake.render("cancel-companion")["cancel-companion"], "取消下载")
+    t.equal(fake.render("cancel-companion")["cancel-companion"], "取消")
     t.equal(fake.operations[2].argument, "openshelf")
     fake.operations[1].done(nil, "archive SHA-256 mismatch")
     t.equal(state.feedback.text, "压缩包校验失败。")

@@ -3,6 +3,7 @@ local download = require("lib/download")
 local index = require("lib/index")
 local manifest = require("lib/manifest")
 local mirrors = require("lib/mirrors")
+local net = require("lib/net")
 local path = require("lib/path")
 local plan = require("lib/install_plan")
 local schema = require("lib/schema")
@@ -283,7 +284,7 @@ function engine.new(adapter, defaults, options)
     return true
   end
 
-  local function applyInstallation(op, app, prepared, status)
+  local function applyInstallation(op, app, prepared, status, source)
     while writing and op.nextFrame do op.nextFrame() end
     if writing then return finish(op, nil, "another file transaction is in progress") end
     writing = op
@@ -358,6 +359,9 @@ function engine.new(adapter, defaults, options)
       cleanStaging(op, cleanup, false, checkpoint)
     end
     if not ok then return finish(op, nil, failure) end
+    -- Use the route captured when this transfer started, even if a sync replaced the catalog.
+    -- Batch updates call the same update path, so each committed app is reported once.
+    if status == "installed" or status == "updated" then net.reportInstall(adapter, source, op.id) end
     return finish(op, { id = op.id, status = status, record = model.apps[op.id],
       backupPath = op.self and op.lock.directory or nil })
   end
@@ -385,7 +389,7 @@ function engine.new(adapter, defaults, options)
       if active[op.id] ~= op then return end
       op.diagnostics = diagnostics
       if not prepared then return finish(op, nil, failure) end
-      local applied, unexpected = pcall(applyInstallation, op, app, prepared, status)
+      local applied, unexpected = pcall(applyInstallation, op, app, prepared, status, route.source)
       if not applied and active[op.id] == op then
         finish(op, nil, "installation failed: " .. tostring(unexpected))
       end

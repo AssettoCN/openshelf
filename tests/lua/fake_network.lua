@@ -6,9 +6,13 @@ local fixtures = { generatedAt = "2026-12-14T00:00:00Z" }
 
 function fixtures.new(options)
   options = options or {}
-  local fake = { routes = {}, requests = {}, files = {}, writes = {}, pending = {}, time = 1000 }
-  local function get(url, callback)
-    fake.requests[#fake.requests + 1] = url
+  local fake = { routes = {}, requests = {}, posts = {}, files = {}, writes = {}, pending = {}, time = 1000 }
+  local function send(method, url, headers, data, callback)
+    if method == "POST" then
+      fake.posts[#fake.posts + 1] = { method = method, url = url, headers = headers, body = data }
+    else
+      fake.requests[#fake.requests + 1] = url
+    end
     assert(not url:lower():find("api.github.com", 1, true), "forbidden request reached fake transport")
     local route = fake.routes[url] or { error = "route unavailable" }
     local function finish()
@@ -22,12 +26,13 @@ function fixtures.new(options)
   end
   local transport = { redirectSafe = options.redirectSafe ~= false }
   if options.requestOnly then
-    transport.request = function(method, url, callback)
-      assert(method == "GET")
-      get(url, callback)
+    transport.request = function(method, url, headers, data, callback)
+      if method == "GET" then send(method, url, nil, nil, headers)
+      else send(method, url, headers, data, callback) end
     end
   else
-    transport.get = get
+    transport.get = function(url, callback) send("GET", url, nil, nil, callback) end
+    transport.post = function(url, headers, data, callback) send("POST", url, headers, data, callback) end
   end
   fake.adapter = runtime.new({
     web = transport,
@@ -84,6 +89,7 @@ end
 
 function fixtures.assertSafe(t, fake)
   for _, url in ipairs(fake.requests) do t.equal(url:lower():find("api.github.com", 1, true), nil) end
+  for _, post in ipairs(fake.posts) do t.equal(post.url:lower():find("api.github.com", 1, true), nil) end
 end
 
 return fixtures

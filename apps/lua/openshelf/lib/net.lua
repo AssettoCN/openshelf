@@ -33,6 +33,23 @@ local function responseError(err, response)
   return nil, status
 end
 
+function net.reportInstall(adapter, source, id)
+  if type(source) ~= "table" or not schema.id(id, 64) then return end
+  local host, suffix = registry.host(source.url)
+  if not host or suffix ~= "/api/v1/index.json" or not registry.allows(source, source.url) then return end
+  local capabilities = adapter.capabilities and adapter.capabilities.web
+  if not capabilities or not (capabilities.redirectSafe or capabilities.followsRedirects) then return end
+
+  local url = "https://" .. host .. "/api/v1/apps/" .. id .. "/install-event"
+  -- No status, body or transport error is needed by the installation flow.
+  local function ignore() end
+  if capabilities.post then
+    pcall(adapter.call, "web", "post", url, nil, "", ignore)
+  elseif capabilities.request then
+    pcall(adapter.call, "web", "request", "POST", url, nil, "", ignore)
+  end
+end
+
 function net.get(adapter, source, url, callback, recordDiagnostic)
   local host, err = registry.allows(source, url)
   if not host then return callback(nil, err) end

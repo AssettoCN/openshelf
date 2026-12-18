@@ -1,11 +1,15 @@
+local archive = require("lib/archive")
 local catalog = require("lib/catalog")
 local engine = require("lib/engine")
 local feedback = require("lib/ui_feedback")
 local hash = require("lib/hash")
 local icons = require("lib/icons")
+local index = require("lib/index")
 local plan = require("lib/install_plan")
 local registry = require("lib/registry")
+local schema = require("lib/schema")
 local selfupdate = require("lib/selfupdate")
+local semver = require("lib/semver")
 local ui = require("lib/ui")
 
 local controller = {}
@@ -41,6 +45,8 @@ end
 function controller.new(adapter, options)
   options = options or {}
   local state, hooks, app = ui.newState(), {}, {}
+  state.version = archive.manifestVersion(readBundled(adapter, "manifest.ini"))
+  state.cspStatus = adapter and adapter.csp and adapter.csp.status
   local bytes, err = readBundled(adapter, "defaults.json")
   local defaults
   if bytes then defaults, err = registry.decodeDefaults(bytes) end
@@ -160,11 +166,19 @@ function controller.new(adapter, options)
         end
         for _, raw in ipairs(result.apps) do
           if raw.id ~= companionId and (not engineClient or not engineClient.isProtected(raw)) then
-            local item = { id = raw.id, name = raw.name, version = raw.version,
-              summary = raw.summary, tags = raw.tags or {}, icon = defaultIcons[raw.id],
-              blocked = raw.security and raw.security.status == "deny" or false }
-            state.items[#state.items + 1], byId[raw.id] = item, item
             local route = result.bySource[raw._sourceId]
+            local security = type(raw.security) == "table" and raw.security.status or nil
+            local item = { id = raw.id, name = raw.name, version = semver.parse(raw.version) and raw.version or nil,
+              summary = schema.text(raw.summary, 0, 300) and raw.summary or nil,
+              author = schema.text(raw.author, 1, 100) and raw.author or nil,
+              license = type(raw.license) == "string" and raw.license or nil,
+              category = index.validCategory(raw.category) and raw.category or nil,
+              github_stars = schema.integer(raw.github_stars, 0) and raw.github_stars or nil,
+              downloads = schema.integer(raw.downloads, 0) and raw.downloads or nil,
+              tags = type(raw.tags) == "table" and raw.tags or {}, icon = defaultIcons[raw.id],
+              target = raw.install_target, security = security, blocked = security == "deny",
+              source = route and route.source and registry.host(route.source.url) }
+            state.items[#state.items + 1], byId[raw.id] = item, item
             if raw.icon_url and route and route.source then
               iconOffers[raw.id] = { source = route.source, url = raw.icon_url, sha256 = raw.icon_sha256 }
             end
