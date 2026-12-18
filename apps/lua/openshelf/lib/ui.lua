@@ -177,7 +177,7 @@ local function discoverCard(view, state, actions, item, x, y, w, h)
   if view.hit("detail/" .. id, x, y, w, h, true) then actions.openDetail(id) end
 end
 
-local function drawDiscover(view, state, actions, x, y, w)
+local function drawDiscoverToolbar(view, state, actions, x, y, w)
   title(view, "发现货架", x, y)
   y = y + 34
   local searchWidth = w - 152
@@ -187,7 +187,10 @@ local function drawDiscover(view, state, actions, x, y, w)
   if hasQuery then button(view, "clear", "×", x + searchWidth - 30, y, 30, "neutral", true, actions.clearQuery) end
   local sort = state.sort == "downloads" and "排序：最多安装" or "排序：最多 Star"
   button(view, "sort", sort, x + w - 142, y, 142, "neutral", true, actions.toggleSort)
-  y = y + 46
+  return y + 46
+end
+
+local function drawDiscover(view, state, actions, x, y, w)
   if state.catalogStatus == "loading" then
     y = paragraph(view, "正在同步货架…", x, y, w, "muted") + 8
   elseif state.catalogStatus == "error" then
@@ -285,15 +288,18 @@ local function drawDetail(view, state, actions, item, x, y, w)
   return y + 4
 end
 
-local function drawInstalled(view, state, actions, ids, updateCount, x, y, w)
+local function drawInstalledToolbar(view, state, actions, installedCount, updateCount, x, y, w)
   title(view, "已安装插件", x, y)
   local pending = model.pendingUpdates(state)
-  local label = state.installed and ("已装 %d 款，%d 款可一键热更新"):format(#ids, updateCount)
+  local label = state.installed and ("已装 %d 款，%d 款可一键热更新"):format(installedCount, updateCount)
     or state.installedError and "无法读取本地插件记录。" or "正在等待本地插件记录。"
   view.text(label, x, y + 32, w - 148, 24, 14, state.installedError and "danger" or "muted")
   button(view, "update-all", ("全部更新 (%d)"):format(#pending), x + w - 132, y + 25, 132, "primary",
     actions.available.updateAll and #pending > 0, actions.updateAll)
-  y = y + 68
+  return y + 68
+end
+
+local function drawInstalled(view, state, actions, ids, x, y, w)
   if state.installed and #ids == 0 then return paragraph(view, "还没有安装插件。", x, y, w, "muted") + 12 end
   for _, id in ipairs(ids) do
     local record, item, update, active = state.installed[id], model.findItem(state, id), state.updates[id], state.progress[id]
@@ -419,14 +425,23 @@ function ui.renderer(view)
     local detail = state.tab == "discover" and state.detail and model.findItem(state, state.detail)
     local key = state.uninstallConfirm and "confirmation" or detail and ("detail/" .. detail.id) or state.tab
     local canvasWidth = width - railWidth
-    view.canvas(key, railWidth, canvasWidth, height, function()
-      local x, y, w = padding, padding, canvasWidth - 2 * padding
-      if state.uninstallConfirm then return drawConfirmation(view, state, actions, x, y, w) end
+    local x, y, w = railWidth + padding, padding, canvasWidth - 2 * padding
+    if not state.uninstallConfirm then
       y = selfUpdate(view, state, actions, x, y, w)
+      if state.tab == "discover" and not detail then
+        y = drawDiscoverToolbar(view, state, actions, x, y, w)
+      elseif state.tab == "installed" then
+        y = drawInstalledToolbar(view, state, actions, #ids, updateCount, x, y, w)
+      end
       if state.feedback then
         local tone = state.feedback.tone == "cool" and "success" or state.feedback.tone == "warning" and "danger" or "muted"
         y = paragraph(view, state.feedback.text, x, y, w, tone) + 8
       end
+    end
+
+    view.canvas(key, railWidth, y, canvasWidth, height - y, function()
+      local x, y = padding, 0
+      if state.uninstallConfirm then return drawConfirmation(view, state, actions, x, y, w) end
       if state.tab == "discover" then
         if state.catalogStale then
           view.text("正在显示上次同步的目录。", x, y + 4, w - 106, 24, 14, "warning")
@@ -436,7 +451,7 @@ function ui.renderer(view)
         if detail then return drawDetail(view, state, actions, detail, x, y, w) end
         return drawDiscover(view, state, actions, x, y, w)
       elseif state.tab == "installed" then
-        return drawInstalled(view, state, actions, ids, updateCount, x, y, w)
+        return drawInstalled(view, state, actions, ids, x, y, w)
       end
       return drawSettings(view, state, actions, x, y, w)
     end)

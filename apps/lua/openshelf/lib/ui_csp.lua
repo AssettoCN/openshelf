@@ -163,8 +163,8 @@ function backend.new(ui, vec2, rgbm)
     return type(text) == "string" and text or value
   end
 
-  function view.canvas(key, x, w, h, draw)
-    api.setCursor(point(x, 0))
+  function view.canvas(key, x, y, w, h, draw)
+    api.setCursor(point(x, y))
     local saved = origin
     styled({ ScrollbarBg = colors.paper, ScrollbarGrab = colors.tonal, ScrollbarGrabHovered = colors.hover,
       ScrollbarGrabActive = colors.accentSoft }, styles, api.pushStyleColor, api.popStyleColor, function()

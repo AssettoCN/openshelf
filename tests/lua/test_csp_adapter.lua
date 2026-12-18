@@ -134,9 +134,18 @@ return {
     t.equal(fake.posts[1].headers, nil)
     t.equal(fake.posts[1].body, "")
     t.equal(app.state.feedback.text, "插件已安装。")
+    local policy = "primary.example · 安装事件（csp-radar）的重定向由 CSP 跟随，仅校验初始网址。"
+    local logs = table.concat(app.state.diagnostics, "\n")
+    local count = 0
+    for _, message in ipairs(app.state.diagnostics) do
+      if message == policy then count = count + 1 end
+    end
+    t.equal(count, 1)
     t.equal(#fake.pending, 1)
     fake.release()
     t.equal(app.state.feedback.text, "插件已安装。")
+    native.frame(function() draw(app.state, app.actions) end)
+    t.equal(table.concat(app.state.diagnostics, "\n"), logs)
     assert(table.concat(app.state.diagnostics, "\n"):find("github.com · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
   end,
 
@@ -149,23 +158,29 @@ return {
       requests[#requests + 1] = { method, url, headers, data }
       if mode == "throw" then error("sensitive transport exception") end
       if mode == "transport" then callback("sensitive transport error"); return end
+      if mode == "timeout" then callback("network timeout"); return end
       callback(nil, { status = mode })
     end
     local adapter = assert(csp.new(env))
-    for _, response in ipairs({ 204, 503, "transport", "throw" }) do
+    for _, response in ipairs({ 204, 503, "transport", "timeout", "throw" }) do
       mode = response
-      net.reportInstall(adapter, source, "an-app")
+      local event = assert(net.reportInstall(adapter, source, "an-app"))
+      t.equal(event.status, "redirect_follow")
+      t.equal(event.action, "install-event")
+      t.equal(event.host, "primary.example")
+      t.equal(event.appId, "an-app")
+      t.equal(event.message, "transport follows redirects; only the initial URL is validated")
     end
-    t.equal(#requests, 4)
+    t.equal(#requests, 5)
     for _, request in ipairs(requests) do
       t.equal(request[1], "POST")
       t.equal(request[2], "https://primary.example/api/v1/apps/an-app/install-event")
       t.equal(request[3], nil)
       t.equal(request[4], "")
     end
-    net.reportInstall(adapter, nil, "an-app")
-    net.reportInstall(adapter, source, "../invalid")
-    net.reportInstall(adapter, source, nil)
+    t.equal(net.reportInstall(adapter, nil, "an-app"), nil)
+    t.equal(net.reportInstall(adapter, source, "../invalid"), nil)
+    t.equal(net.reportInstall(adapter, source, nil), nil)
     for _, url in ipairs({
       "http://primary.example/api/v1/index.json", "https://primary.example/index.json",
       "https://primary.example/api/v1/index.json?token=hidden", "https://primary.example:443/api/v1/index.json",
@@ -173,17 +188,28 @@ return {
       "https://not-allowed.example/api/v1/index.json", "https://primary.example@other.example/api/v1/index.json",
     }) do
       source.url = url
-      net.reportInstall(adapter, source, "an-app")
+      t.equal(net.reportInstall(adapter, source, "an-app"), nil)
     end
-    t.equal(#requests, 4)
+    t.equal(#requests, 5)
     source.url = "https://primary.example/api/v1/index.json"
-    net.reportInstall(assert(csp.new(env, { redirectPolicy = "strict" })), source, "an-app")
+    t.equal(net.reportInstall(assert(csp.new(env, { redirectPolicy = "strict" })), source, "an-app"), nil)
+    t.equal(#requests, 5)
+    source.url = "https://api.github.com/api/v1/index.json"
+    source.hostAllowlist = { "api.github.com" }
+    t.equal(net.reportInstall(adapter, source, "an-app"), nil)
+    t.equal(#requests, 5)
+    source.url, source.hostAllowlist = "https://primary.example/api/v1/index.json", { "primary.example" }
+    mode, env.web.redirectSafe = 204, true
+    local strict = assert(csp.new(env, { redirectPolicy = "strict" }))
+    t.equal(net.reportInstall(strict, source, "an-app"), nil)
+    t.equal(#requests, 6)
+    t.equal(requests[6][2], "https://primary.example/api/v1/apps/an-app/install-event")
     env.web.request = nil
     local missing = assert(csp.new(env))
     t.equal(missing.capabilities.web.request, false)
     t.equal(missing.capabilities.web.post, false)
-    net.reportInstall(missing, source, "an-app")
-    t.equal(#requests, 4)
+    t.equal(net.reportInstall(missing, source, "an-app"), nil)
+    t.equal(#requests, 6)
   end,
 
   rejectsUnsafeInitialUrlsAndHonorsStrictTransport = function(t)

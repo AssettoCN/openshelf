@@ -199,6 +199,7 @@ function controller.new(adapter, options)
     elseif result.status == "skipped" then
       showFeedback(feedback.reason(result.reason, "当前没有可用的伴侣更新。"), "muted")
     elseif result.succeeded then
+      for _, item in ipairs(result.succeeded) do publishEvents(item) end
       showFeedback(("全部更新 · 成功 %d · 失败 %d · 跳过 %d"):format(#result.succeeded, #result.failed, #result.skipped),
         #result.failed > 0 and "warning" or "cool")
       for _, item in ipairs(result.failed) do note(feedback.reason(item.error, "有插件更新失败。")) end

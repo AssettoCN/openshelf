@@ -209,7 +209,7 @@ return {
       assert(fake.labels[source.url])
       t.equal(fake.labels["目录中的雷达"], nil)
       local diagnostics = fake.labels["+ 诊断日志"][1]
-      fake.mouse = fakeUi.vec2(diagnostics.child.x + diagnostics.from.x + 2, diagnostics.from.y + 5)
+      fake.mouse = fakeUi.vec2(diagnostics.child.x + diagnostics.from.x + 2, diagnostics.child.y + diagnostics.from.y + 5)
       fake.frame(draw)
       assert(fake.labels["openshelf.acmods.cn · 重定向由 CSP 跟随，仅校验初始网址。"])
     end)

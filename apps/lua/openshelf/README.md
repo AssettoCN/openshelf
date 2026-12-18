@@ -134,17 +134,21 @@ The jsDelivr rule handles raw GitHub content pinned to a full commit SHA.
 
 ### Redirect policy
 
-On 2026-12-16, the owner approved a P3b contract exception in item 254 for the
-public CSP Web transport. The companion opts into `redirectPolicy = "follow"` so
-catalog sync, mirror lists, plugin and self-update archives, and shelf icons can
-use the built-in transport. CSP build 4302's public Web API handles redirect hops
-internally and exposes no public no-follow option or per-hop callback.
+The companion opts into `redirectPolicy = "follow"` under the owner-approved CSP
+Web transport exception. It covers GETs for catalog sync, mirror lists, plugin
+and self-update archives, and shelf icons. The owner extended the exception
+to install-event POSTs in ASS-182. Those POSTs derive
+`https://<host>/api/v1/apps/<id>/install-event` from the catalog source's
+`https://<host>/api/v1/index.json` address, using the same allowlisted host.
+CSP build 4302's public Web API follows redirect hops internally.
 
 Before each initial request, OpenShelf requires HTTPS and an exact hostname match
 in the source allowlist. It rejects userinfo, ports, trailing dots, lookalike
 domains, and `api.github.com`. OpenShelf cannot verify the hosts visited after
-that initial URL. GET requests using the exception emit a `redirect_follow`
-diagnostic with the approved initial hostname.
+that initial URL. Each GET or install-event POST using the exception records a
+`redirect_follow` diagnostic with the approved initial hostname. POST diagnostics
+also identify the app. Transport errors, timeouts, and non-2xx POST responses
+are silently ignored and leave the installation result unchanged.
 [CSP Web SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.lua)
 [CSP Web response type](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.d.lua)
 

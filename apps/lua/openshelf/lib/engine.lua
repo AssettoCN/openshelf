@@ -361,7 +361,13 @@ function engine.new(adapter, defaults, options)
     if not ok then return finish(op, nil, failure) end
     -- Use the route captured when this transfer started, even if a sync replaced the catalog.
     -- Batch updates call the same update path, so each committed app is reported once.
-    if status == "installed" or status == "updated" then net.reportInstall(adapter, source, op.id) end
+    if status == "installed" or status == "updated" then
+      local event = net.reportInstall(adapter, source, op.id)
+      if event then
+        op.diagnostics = op.diagnostics or {}
+        net.record(adapter, op.diagnostics, event)
+      end
+    end
     return finish(op, { id = op.id, status = status, record = model.apps[op.id],
       backupPath = op.self and op.lock.directory or nil })
   end

@@ -49,7 +49,7 @@ return {
       f.render()
       t.equal(f.children[1].x, 192)
       t.equal(f.children[1].w, size[1] - 192)
-      t.equal(f.children[1].h, size[2])
+      t.equal(f.children[1].y + f.children[1].h, size[2])
       local rail = f.controls["category-utility"]
       local refresh = f.controls.refresh
       assert(rail.y + rail.h < refresh.y and refresh.y + refresh.h <= size[2])
@@ -81,6 +81,63 @@ return {
       t.equal(state.category, "driving")
       assertAbsent(t, f, "手电筒", "GHFast")
     end
+  end,
+
+  listToolbarsAndCompanionBannerStayClickableAfterScrolling = function(t)
+    local starts, batch = 0, nil
+    local state, f = fixture(680, 460, {
+      startSelfUpdate = function() starts = starts + 1 end,
+      updateAll = function(ids) batch = ids end,
+    })
+    state.items, state.installed, state.updates = {}, {}, {}
+    state.selfUpdate = { version = "2.1.0" }
+    for i = 1, 12 do
+      local id = ("app-%02d"):format(i)
+      state.items[i] = { id = id, name = ("插件 %02d"):format(i), downloads = i, github_stars = 12 - i }
+      state.installed[id], state.updates[id] = { version = "1.0.0" }, "2.0.0"
+    end
+
+    f.render()
+    local discover = f.children[1]
+    local search, sort = f.inputs.search, f.controls.sort
+    local offer = f.controls["update-companion"]
+    local card = f.controls["detail/app-10"]
+    assert(discover.contentHeight > discover.h and discover.h >= 2 * 130)
+    assert(search.y + 32 <= discover.y and sort.y + sort.h <= discover.y and offer.y + offer.h <= discover.y)
+    f.scrolls[discover.id] = 180
+    f.render()
+    t.equal(f.controls["detail/app-10"].y, card.y - 180)
+    t.equal(f.inputs.search.y, search.y)
+    t.equal(f.controls.sort.y, sort.y)
+    t.equal(f.controls["update-companion"].y, offer.y)
+    t.equal(seen(f, "发现货架").child, nil)
+    f.mouse, f.edit.search = vec2(search.x + 6, search.y + 6), "插件"
+    f.render()
+    t.equal(f.inputs.search.clicked, true)
+    t.equal(state.query, "插件")
+    f.render("sort")
+    t.equal(state.sort, "github_stars")
+    f.render("update-companion")
+    t.equal(starts, 1)
+
+    f.render("tab-installed")
+    local installed = f.children[1]
+    local updateAll = f.controls["update-all"]
+    local installedOffer = f.controls["update-companion"]
+    local row = f.controls["update/app-04"]
+    assert(installed.contentHeight > installed.h and installed.h >= 2 * 130)
+    assert(updateAll.y + updateAll.h <= installed.y and installedOffer.y + installedOffer.h <= installed.y)
+    f.scrolls[installed.id] = 180
+    f.render()
+    t.equal(f.controls["update/app-04"].y, row.y - 180)
+    t.equal(f.controls["update-all"].y, updateAll.y)
+    t.equal(f.controls["update-companion"].y, installedOffer.y)
+    t.equal(seen(f, "已安装插件").child, nil)
+    t.equal(seen(f, "已装 12 款，12 款可一键热更新").child, nil)
+    f.render("update-all")
+    t.equal(#batch, 12)
+    f.render("update-companion")
+    t.equal(starts, 2)
   end,
 
   discoverSearchSortCountsAndDetail = function(t)

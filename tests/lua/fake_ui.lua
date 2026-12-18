@@ -69,8 +69,9 @@ function fakeUi.new(w, h)
   end
   native.windowHovered = function()
     if not fake.mouse then return false end
-    if child then return fake.mouse.x >= child.x and fake.mouse.x < child.x + child.w end
-    return fake.mouse.x < 192
+    local x, y = fake.mouse.x, fake.mouse.y
+    if child then return x >= child.x and x < child.x + child.w and y >= child.y and y < child.y + child.h end
+    return x >= 0 and x < fake.width and y >= 0 and y < fake.height
   end
   native.rectHovered = function(first, last, clip)
     local mouse = fake.mouse
@@ -80,7 +81,7 @@ function fakeUi.new(w, h)
   end
   native.mouseClicked = function() return fake.mouse ~= nil end
   native.rectVisible = function(first, last)
-    return fake.visible ~= false and first.y < fake.height and last.y > 0
+    return fake.visible ~= false and first.y < (child and child.h or fake.height) and last.y > 0
   end
   native.time = function() return fake.time end
   native.drawRectFilled = function(first, last, color, radius)
@@ -117,16 +118,19 @@ function fakeUi.new(w, h)
   native.setNextItemWidth = function(value) itemWidth = value end
   native.inputText = function(label, value, flags)
     local placeholder, id = label:match("^(.-)###(.+)$")
-    assert(child and flags == 400 and itemWidth and cursor.x + itemWidth <= child.w)
+    assert(flags == 400 and itemWidth and cursor.x + itemWidth <= (child and child.w or fake.width))
     assert(colors.FrameBg and vars.FramePadding and vars.FrameRounding == 14, "missing input style")
-    fake.inputs[id] = { placeholder = placeholder, x = cursor.x, y = cursor.y, w = itemWidth }
+    fake.inputs[id] = {
+      placeholder = placeholder, x = cursor.x + (child and child.x or 0), y = cursor.y + (child and child.y or 0),
+      w = itemWidth, clicked = native.windowHovered() and native.rectHovered(cursor, vec2(cursor.x + itemWidth, cursor.y + 32), true),
+    }
     return fake.edit[id] or value
   end
 
   function fake.instrument(view)
     local hit, button = view.hit, view.button
     view.hit = function(id, x, y, width, height, enabled)
-      local offset = child and -(fake.scrolls[child.id] or 0) or 0
+      local offset = child and child.y - (fake.scrolls[child.id] or 0) or 0
       fake.controls[id] = { x = x + (child and child.x or 0), y = y + offset, w = width, h = height, enabled = enabled }
       return hit(id, x, y, width, height, enabled)
     end

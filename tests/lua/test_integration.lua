@@ -138,6 +138,7 @@ return {
     t.equal(fake.posts[1].url, endpoint(radar))
     t.equal(#fake.pending, 1)
     local feedback, logs = app.state.feedback, table.concat(app.state.diagnostics, "\n")
+    t.equal(logs:find("安装事件", 1, true), nil)
     fake.release()
     t.equal(app.state.feedback, feedback)
     t.equal(table.concat(app.state.diagnostics, "\n"), logs)
@@ -150,6 +151,8 @@ return {
     app.actions.refresh()
     fake.routes[endpoint(radar)] = { status = 503 }
     fake.routes[endpoint(flashlight)] = { status = 204 }
+    fake.adapter.capabilities.web.redirectSafe = false
+    fake.adapter.capabilities.web.followsRedirects = true
     app.actions.updateAll()
     t.equal(app.state.feedback.text, "全部更新 · 成功 2 · 失败 1 · 跳过 1")
     t.equal(#fake.posts, 3)
@@ -159,6 +162,13 @@ return {
     t.equal(app.state.installed[radar].version, "2.0.0")
     t.equal(app.state.installed[broken].version, "1.0.0")
     t.equal(app.state.installed[skipped].version, "1.0.0")
+    local reported = {}
+    for _, message in ipairs(app.state.diagnostics) do
+      local id = message:match("^primary%.example · 安装事件（([a-z%-]+)）的重定向由 CSP 跟随，仅校验初始网址。$")
+      if id then reported[#reported + 1] = id end
+      t.equal(message:find("503", 1, true), nil)
+    end
+    t.equal(table.concat(reported, ","), radar .. "," .. flashlight)
     app.actions.requestUninstall(radar)
     app.actions.confirmUninstall()
     t.equal(app.state.feedback.text, "插件已卸载。")
