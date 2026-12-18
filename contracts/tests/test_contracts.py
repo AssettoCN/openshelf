@@ -320,6 +320,92 @@ def index_without_self_update():
     return payload
 
 
+@pytest.fixture
+def index_v1_2():
+    return validate.load_json(CONTRACTS_DIR / "examples" / "index-1.2.0.json")
+
+
+def test_index_1_2_0_example_with_zero_counts(schema_bundle, index_v1_2):
+    assert index_v1_2["$meta"]["schemaVersion"] == "1.2.0"
+    app = index_v1_2["apps"][0]
+    assert app["category"] == "hud"
+    assert app["github_stars"] == app["downloads"] == 0
+    assert validate.validate_against_schema(index_v1_2, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(index_v1_2) == []
+
+
+@pytest.mark.parametrize("schema_version", ["1.2.0", "1.10.0"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"category": "hud"},
+        {"category": "driving"},
+        {"category": "telemetry"},
+        {"category": "vehicle"},
+        {"category": "camera"},
+        {"category": "utility"},
+        {"github_stars": 12},
+        {"downloads": 25},
+    ],
+)
+def test_index_accepts_independent_1_2_fields(
+    schema_bundle, index_without_self_update, schema_version, fields
+):
+    payload = index_without_self_update
+    payload["$meta"]["schemaVersion"] = schema_version
+    del payload["apps"][1]["tags"]
+    payload["apps"][1].update(fields)
+    assert validate.validate_against_schema(payload, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(payload) == []
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "1.0.42", "1.1.0", "1.1.42", "2.0.0"])
+@pytest.mark.parametrize(("field", "value"), [("category", "hud"), ("github_stars", 0), ("downloads", 0)])
+def test_index_rejects_1_2_fields_outside_version_range(
+    schema_bundle, index_without_self_update, schema_version, field, value
+):
+    payload = index_without_self_update
+    payload["$meta"]["schemaVersion"] = schema_version
+    payload["apps"][1][field] = value
+
+    errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+    assert any("@ $meta.schemaVersion:" in error for error in errors)
+    assert any(
+        f"apps[1].{field} requires $meta.schemaVersion >= 1.2.0" in error
+        for error in validate.validate_index_semantics(payload)
+    )
+
+
+@pytest.mark.parametrize("category", ["other", "HUD", "", ["hud"], None])
+def test_index_rejects_invalid_category(schema_bundle, index_v1_2, category):
+    index_v1_2["apps"][0]["category"] = category
+    errors = validate.validate_against_schema(index_v1_2, "index.schema.json", *schema_bundle)
+    assert any("@ apps.0.category:" in error for error in errors)
+
+
+@pytest.mark.parametrize("field", ["github_stars", "downloads"])
+@pytest.mark.parametrize("value", [-1, 0.5, "1", True, None])
+def test_index_rejects_invalid_counts(schema_bundle, index_v1_2, field, value):
+    index_v1_2["apps"][0][field] = value
+    errors = validate.validate_against_schema(index_v1_2, "index.schema.json", *schema_bundle)
+    assert any(f"@ apps.0.{field}:" in error for error in errors)
+
+
+def test_index_accepts_ten_search_tags_with_category(schema_bundle, index_v1_2):
+    index_v1_2["apps"][0]["tags"] = [f"tag-{i}" for i in range(10)]
+    assert validate.validate_against_schema(index_v1_2, "index.schema.json", *schema_bundle) == []
+
+
+@pytest.mark.parametrize(
+    "tags", [["Delta"], ["lap time"], ["lap", "lap"], [f"tag-{i}" for i in range(11)]]
+)
+def test_index_rejects_invalid_search_tags(schema_bundle, index_v1_2, tags):
+    index_v1_2["apps"][0]["tags"] = tags
+    errors = validate.validate_against_schema(index_v1_2, "index.schema.json", *schema_bundle)
+    assert any("@ apps.0.tags" in error for error in errors)
+
+
 VALID_ICON_URL = "https://icons.example.com/assets/icon@2x.png?size=256"
 VALID_ICON_SHA256 = "a1" * 32
 

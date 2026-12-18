@@ -188,6 +188,7 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
     if not version_match:
         errors.append(f"$meta.schemaVersion: expected a canonical v1 version (got {schema_version!r})")
     supports_v1_1_fields = version_match is not None and version_match[1] != "0"
+    supports_v1_2_fields = version_match is not None and version_match[1] not in ("0", "1")
 
     if "source" in meta and isinstance(meta["source"], str):
         errors.extend(_check_https_url(meta["source"], "$meta.source"))
@@ -265,6 +266,14 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
             icon_error = _icon_url_error(app["icon_url"])
             if icon_error:
                 errors.append(f"{prefix}.icon_url: {icon_error}")
+
+        if not supports_v1_2_fields:
+            for field in ("category", "github_stars", "downloads"):
+                if field in app:
+                    errors.append(
+                        f"{prefix}.{field} requires $meta.schemaVersion >= 1.2.0 and < 2.0.0 "
+                        f"(got {schema_version!r})"
+                    )
 
         security = app.get("security", {})
         rules_ver = security.get("rules_version", "")
@@ -451,6 +460,7 @@ def validate_all(repo_root: Path = REPO_ROOT) -> list[str]:
     # Validate canonical examples
     example_map = [
         ("index.json", "index.schema.json"),
+        ("index-1.2.0.json", "index.schema.json"),
         ("index-md5.json", "index-md5.schema.json"),
         ("mirrors.json", "mirrors.schema.json"),
         ("manifest.json", "manifest.schema.json"),
@@ -467,10 +477,10 @@ def validate_all(repo_root: Path = REPO_ROOT) -> list[str]:
         data = load_json(example_path)
         loaded_examples[example_file] = data
         errors.extend(validate_against_schema(data, schema_name, schemas, registry))
+        if schema_name == "index.schema.json":
+            errors.extend(validate_index_semantics(data, phase1_only=True))
 
-    # Semantic checks on canonical examples
-    if "index.json" in loaded_examples:
-        errors.extend(validate_index_semantics(loaded_examples["index.json"], phase1_only=True))
+    # Remaining semantic checks on canonical examples
     if "index.json" in loaded_examples and "index-md5.json" in loaded_examples:
         index_bytes = (examples_dir / "index.json").read_bytes()
         errors.extend(validate_index_md5_semantics(index_bytes, loaded_examples["index-md5.json"]))
