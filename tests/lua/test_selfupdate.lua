@@ -77,10 +77,12 @@ return {
 
   appliesStagedUpdateThenRestarts = function(t)
     local fake, descriptor = setup(t, true)
+    fake.source.url = "https://primary.example/api/v1/index.json"
     local previous = fake.bytes(fixture.manifestPath)
     local client = fake.client({}, nil, descriptor)
     local result = assert(fixture.operation(client, "selfUpdate"))
     t.equal(result.status, "self_updated")
+    t.equal(#fake.posts, 0)
     t.equal(result.record.sha256, descriptor.whole_sha256)
     t.equal(result.record.version, "1.1.0")
     t.equal(fake.bytes(root .. "openshelf.lua"), replacement)

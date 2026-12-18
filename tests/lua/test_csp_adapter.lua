@@ -6,6 +6,8 @@ local json = require("lib/json")
 local net = require("lib/net")
 local fixture = require("fake_install")
 local network = require("fake_network")
+local fakeUi = require("fake_ui")
+local ui = require("lib/ui")
 
 local function environment()
   local fake = fixture.new()
@@ -80,6 +82,7 @@ return {
 
   builtinTransportSyncsDownloadsAndDrawsIcons = function(t)
     local env, fake = environment()
+    fake.source.url = "https://primary.example/api/v1/index.json"
     local png = t.read(fixture.target .. "/icon.png")
     local item = network.app("csp-radar")
     local entry = item.install_target .. "/csp-radar.lua"
@@ -91,20 +94,22 @@ return {
       defaultRegistry = fake.source, defaultMirrors = fake.mirrors,
     })))
     fake.put(fixture.target .. "/companion-files.txt", t.read(fixture.target .. "/companion-files.txt"))
-    env.web = { get = function(url, respond) return fake.adapter.call("web", "get", url, respond) end }
+    local eventUrl = "https://primary.example/api/v1/apps/csp-radar/install-event"
+    fake.routes[eventUrl] = { delay = true, status = 204 }
+    env.web = {
+      get = function(url, respond) return fake.adapter.call("web", "get", url, respond) end,
+      post = function(...) return fake.adapter.call("web", "post", ...) end,
+    }
     env.ac.noticeNewApp = function() return true end
     local drawn
-    local function vec2(x, y) return { x = x, y = y } end
-    local function noop() end
-    env.ui = {
-      getCursor = function() return vec2(0, 0) end, availableSpaceX = function() return 316 end,
-      drawRect = noop, drawRectFilled = noop, drawLine = noop, drawCircle = noop, dummy = noop,
-      drawImage = function(filename) drawn = filename end,
-      isImageReady = function() return true end, rectVisible = function() return true end,
-    }
+    local native = fakeUi.new()
+    env.ui = native.native
+    env.ui.drawImageRounded = function(filename) drawn = filename end
+    env.ui.isImageReady = function() return true end
     local adapter = assert(csp.new(env))
     t.equal(adapter.capabilities.web.redirectSafe, false)
     t.equal(adapter.capabilities.web.followsRedirects, true)
+    t.equal(adapter.capabilities.web.post, true)
     local app = controller.new(adapter)
     app.start()
     t.equal(app.state.catalogStatus, "ready")
@@ -112,11 +117,9 @@ return {
     t.equal(fake.requests[1], fake.source.url)
     assert(table.concat(app.state.diagnostics, "\n"):find("primary.example · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
 
-    local image = app.actions.appIcon(item.id, app.state.items[1])
+    local draw = ui.renderer(cspUi.new(adapter.ui, fakeUi.vec2, fakeUi.rgbm))
+    native.frame(function() draw(app.state, app.actions) end)
     t.equal(fake.requests[2], item.icon_url)
-    local view = cspUi.new(adapter.ui, vec2, noop)
-    t.equal(view.iconVisible(), true)
-    view.title(item.name, "radar", image)
     t.equal(drawn, "C:/AC/" .. fixture.target .. "/cache/icons/" .. item.icon_sha256 .. ".png")
     assert(table.concat(app.state.diagnostics, "\n"):find("ghfast.top · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
 
@@ -125,7 +128,88 @@ return {
     t.equal(fake.bytes(entry), "function script.windowMain() end")
     t.equal(app.state.installed[item.id].version, item.version)
     t.equal(#fake.requests, 3)
+    t.equal(#fake.posts, 1)
+    t.equal(fake.posts[1].method, "POST")
+    t.equal(fake.posts[1].url, eventUrl)
+    t.equal(fake.posts[1].headers, nil)
+    t.equal(fake.posts[1].body, "")
+    t.equal(app.state.feedback.text, "插件已安装。")
+    local policy = "primary.example · 安装事件（csp-radar）的重定向由 CSP 跟随，仅校验初始网址。"
+    local logs = table.concat(app.state.diagnostics, "\n")
+    local count = 0
+    for _, message in ipairs(app.state.diagnostics) do
+      if message == policy then count = count + 1 end
+    end
+    t.equal(count, 1)
+    t.equal(#fake.pending, 1)
+    fake.release()
+    t.equal(app.state.feedback.text, "插件已安装。")
+    native.frame(function() draw(app.state, app.actions) end)
+    t.equal(table.concat(app.state.diagnostics, "\n"), logs)
     assert(table.concat(app.state.diagnostics, "\n"):find("github.com · 重定向由 CSP 跟随，仅校验初始网址。", 1, true))
+  end,
+
+  installEventUsesExactAllowlistedSourceAndSwallowsErrors = function(t)
+    local env = environment()
+    local source = network.source("primary", 1)
+    source.url = "https://PRIMARY.example/api/v1/index.json"
+    local requests, mode = {}, 204
+    env.web.request = function(method, url, headers, data, callback)
+      requests[#requests + 1] = { method, url, headers, data }
+      if mode == "throw" then error("sensitive transport exception") end
+      if mode == "transport" then callback("sensitive transport error"); return end
+      if mode == "timeout" then callback("network timeout"); return end
+      callback(nil, { status = mode })
+    end
+    local adapter = assert(csp.new(env))
+    for _, response in ipairs({ 204, 503, "transport", "timeout", "throw" }) do
+      mode = response
+      local event = assert(net.reportInstall(adapter, source, "an-app"))
+      t.equal(event.status, "redirect_follow")
+      t.equal(event.action, "install-event")
+      t.equal(event.host, "primary.example")
+      t.equal(event.appId, "an-app")
+      t.equal(event.message, "transport follows redirects; only the initial URL is validated")
+    end
+    t.equal(#requests, 5)
+    for _, request in ipairs(requests) do
+      t.equal(request[1], "POST")
+      t.equal(request[2], "https://primary.example/api/v1/apps/an-app/install-event")
+      t.equal(request[3], nil)
+      t.equal(request[4], "")
+    end
+    t.equal(net.reportInstall(adapter, nil, "an-app"), nil)
+    t.equal(net.reportInstall(adapter, source, "../invalid"), nil)
+    t.equal(net.reportInstall(adapter, source, nil), nil)
+    for _, url in ipairs({
+      "http://primary.example/api/v1/index.json", "https://primary.example/index.json",
+      "https://primary.example/api/v1/index.json?token=hidden", "https://primary.example:443/api/v1/index.json",
+      "https://primary.example.evil/api/v1/index.json", "https://api.github.com/api/v1/index.json",
+      "https://not-allowed.example/api/v1/index.json", "https://primary.example@other.example/api/v1/index.json",
+    }) do
+      source.url = url
+      t.equal(net.reportInstall(adapter, source, "an-app"), nil)
+    end
+    t.equal(#requests, 5)
+    source.url = "https://primary.example/api/v1/index.json"
+    t.equal(net.reportInstall(assert(csp.new(env, { redirectPolicy = "strict" })), source, "an-app"), nil)
+    t.equal(#requests, 5)
+    source.url = "https://api.github.com/api/v1/index.json"
+    source.hostAllowlist = { "api.github.com" }
+    t.equal(net.reportInstall(adapter, source, "an-app"), nil)
+    t.equal(#requests, 5)
+    source.url, source.hostAllowlist = "https://primary.example/api/v1/index.json", { "primary.example" }
+    mode, env.web.redirectSafe = 204, true
+    local strict = assert(csp.new(env, { redirectPolicy = "strict" }))
+    t.equal(net.reportInstall(strict, source, "an-app"), nil)
+    t.equal(#requests, 6)
+    t.equal(requests[6][2], "https://primary.example/api/v1/apps/an-app/install-event")
+    env.web.request = nil
+    local missing = assert(csp.new(env))
+    t.equal(missing.capabilities.web.request, false)
+    t.equal(missing.capabilities.web.post, false)
+    t.equal(net.reportInstall(missing, source, "an-app"), nil)
+    t.equal(#requests, 6)
   end,
 
   rejectsUnsafeInitialUrlsAndHonorsStrictTransport = function(t)

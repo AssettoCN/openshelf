@@ -1,4 +1,5 @@
 local registry = require("lib/registry")
+local schema = require("lib/schema")
 
 local feedback = {}
 local progressLabels = {
@@ -71,6 +72,10 @@ end
 function feedback.event(event)
   if type(event) ~= "table" then return nil end
   local label = statuses[event.status]
+  if event.status == "redirect_follow" and event.action == "install-event" then
+    local app = schema.id(event.appId, 64) and ("（" .. event.appId .. "）") or ""
+    label = "安装事件" .. app .. "的重定向由 CSP 跟随，仅校验初始网址。"
+  end
   if not label and event.level == "warn" then
     label = feedback.reason(event.message, event.action == "download" and "镜像下载失败。" or "市场请求未能完成。")
   end

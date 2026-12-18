@@ -75,6 +75,42 @@ return {
     end
   end,
 
+  versionGatesCategoryAndStatisticsWithoutRequiringThem = function(t)
+    local source, app = fixture.source("primary", 1), fixture.app("example")
+    local function decode(version)
+      local value = fixture.index(source, { app })
+      value["$meta"].schemaVersion = version or "1.2.0"
+      return index.decode(assert(json.encode(value)))
+    end
+    for _, version in ipairs({ "1.0.0", "1.1.0", "1.2.0" }) do
+      local entry = assert(decode(version)).apps[1]
+      t.equal(entry.category, nil)
+      t.equal(entry.github_stars, nil)
+      t.equal(entry.downloads, nil)
+    end
+    for _, category in ipairs({ "hud", "driving", "telemetry", "vehicle", "camera", "utility" }) do
+      app.category = category
+      t.equal(assert(decode()).apps[1].category, category)
+    end
+    for _, category in ipairs({ "HUD", "", "other", 1, false, json.null, { "hud" } }) do
+      app.category = category
+      t.reject("invalid category", decode())
+    end
+    app.category = nil
+    for _, field in ipairs({ "github_stars", "downloads" }) do
+      for _, invalid in ipairs({ -1, 0.5, "0", false, json.null, {} }) do
+        app[field] = invalid
+        t.reject("invalid " .. field, decode())
+      end
+      app[field] = 0
+      t.equal(assert(decode()).apps[1][field], 0)
+      app[field] = 162
+      t.equal(assert(decode("1.10.0")).apps[1][field], 162)
+      t.reject("require index schemaVersion 1.2.0", decode("1.1.0"))
+      app[field] = nil
+    end
+  end,
+
   unknownMetaAndAppFieldsAreIgnoredInCatalogAndCache = function(t)
     local source, fake = fixture.source("primary", 1, true), fixture.new()
     local client = catalog.new(fake.adapter)

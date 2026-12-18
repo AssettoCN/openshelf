@@ -1,26 +1,20 @@
-local model = {}
-
--- The two official tools listed in the Pit Lane v2 design. Live catalog data
--- replaces these bundled descriptions once it is available.
-function model.bundledItems()
-  return {
-    {
-      id = "csp-radar", name = "雷达", icon = "radar", version = "0.9.2-cn.1",
-      summary = "显示周围车辆的方向和距离，并线和近身交锋时心里有数。",
-      tags = { "官方", "中文", "标准压缩包", "MIT" },
-    },
-    {
-      id = "csp-flashlight", name = "手电筒", icon = "flashlight", version = "1.2.3-cn.1",
-      summary = "照亮驾驶舱按键和车身周围，夜里找按键、看细节更方便。",
-      tags = { "官方", "中文", "标准压缩包", "MIT" },
-    },
-  }
-end
+local model = {
+  categories = {
+    { "all", "全部分类" }, { "hud", "仪表与 HUD" }, { "driving", "驾驶辅助" },
+    { "telemetry", "圈速与遥测" }, { "vehicle", "车辆与调校" }, { "camera", "摄影与画面" },
+    { "utility", "实用工具" },
+  },
+  categoryLabels = {},
+}
+for _, category in ipairs(model.categories) do model.categoryLabels[category[1]] = category[2] end
 
 function model.newState(initial)
   initial = initial or {}
   return {
     tab = "discover",
+    category = "all",
+    sort = "downloads",
+    detail = nil,
     query = "",
     connection = initial.connection or "offline",
     catalogStatus = initial.catalogStatus or "idle",
@@ -30,7 +24,7 @@ function model.newState(initial)
     installedError = initial.installedError,
     updates = initial.updates or {},
     progress = initial.progress or {},
-    advancedOpen = false,
+    diagnosticsOpen = false,
     source = initial.source,
     sources = initial.sources or {},
     mirrors = initial.mirrors or {},
@@ -41,6 +35,8 @@ function model.newState(initial)
     uninstallConfirm = nil,
     selfUpdate = initial.selfUpdate,
     feedback = initial.feedback,
+    version = initial.version,
+    cspStatus = initial.cspStatus,
   }
 end
 
@@ -58,11 +54,32 @@ function model.visibleItems(state)
   local query = trim(state.query):lower()
   local items = {}
   for _, item in ipairs(state.items) do
-    local keywords = (item.name .. " " .. (item.icon or "") .. " " .. (item.summary or "")
-      .. " " .. table.concat(item.tags or {}, " ")):lower()
-    if keywords:find(query, 1, true) then items[#items + 1] = item end
+    if state.category == "all" or item.category == state.category then
+      local keywords = table.concat({ item.name, item.icon or "", item.summary or "", item.author or "",
+        model.categoryLabels[item.category] or "", table.concat(item.tags or {}, " ") }, " "):lower()
+      if keywords:find(query, 1, true) then items[#items + 1] = item end
+    end
   end
+  local field = state.sort
+  table.sort(items, function(a, b)
+    local left, right = a[field] or -1, b[field] or -1
+    if left ~= right then return left > right end
+    local nameA, nameB = a.name:lower(), b.name:lower()
+    if nameA ~= nameB then return nameA < nameB end
+    return a.id < b.id
+  end)
   return items
+end
+
+function model.categoryCounts(items)
+  local counts = { all = #items }
+  for _, item in ipairs(items) do
+    local category = item.category
+    if category and category ~= "all" and model.categoryLabels[category] then
+      counts[category] = (counts[category] or 0) + 1
+    end
+  end
+  return counts
 end
 
 function model.pendingUpdates(state)
@@ -110,12 +127,26 @@ function model.newActions(state, hooks)
   end
 
   function actions.setTab(tab)
-    if tab == "discover" or tab == "installed" then state.tab = tab end
+    if tab == "discover" or tab == "installed" or tab == "settings" then
+      state.tab, state.detail = tab, nil
+    end
   end
 
+  function actions.setCategory(category)
+    if state.tab == "discover" and model.categoryLabels[category] then
+      state.category, state.detail = category, nil
+    end
+  end
+
+  function actions.openDetail(id)
+    if state.tab == "discover" and model.findItem(state, id) then state.detail = id end
+  end
+
+  function actions.closeDetail() state.detail = nil end
+  function actions.toggleSort() state.sort = state.sort == "downloads" and "github_stars" or "downloads" end
   function actions.setQuery(query) state.query = query end
   function actions.clearQuery() state.query = "" end
-  function actions.toggleAdvanced() state.advancedOpen = not state.advancedOpen end
+  function actions.toggleDiagnostics() state.diagnosticsOpen = not state.diagnosticsOpen end
 
   function actions.install(id)
     local item = model.findItem(state, id)

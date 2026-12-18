@@ -14,10 +14,15 @@ local updateFields = { enabled = true, version = true, download_url = true, whol
 local appFields = { id = true, name = true, summary = true, author = true, version = true, type = true,
   install_target = true, packaging = true, repo = true, tag = true, commit = true, download_url = true,
   whole_sha256 = true, size = true, license = true, homepage = true, tags = true, security = true,
-  icon_url = true, icon_sha256 = true }
+  icon_url = true, icon_sha256 = true, category = true, github_stars = true, downloads = true }
 local securityFields = { status = true, rules_version = true, reviewed_at = true, findings = true }
 local securityStatuses = { pass = true, warn = true, deny = true }
 local severities = { DENY = true, WARN = true }
+local categories = { hud = true, driving = true, telemetry = true, vehicle = true, camera = true, utility = true }
+
+function index.validCategory(value)
+  return type(value) == "string" and categories[value] == true
+end
 
 -- Accept future optional catalog fields without exposing them to consumers.
 local function knownObject(value, fields)
@@ -99,6 +104,9 @@ function index.validateApp(app)
   if app.icon_url ~= nil and not schema.httpsUrl(app.icon_url) then return nil, "invalid icon_url" end
   if app.icon_sha256 ~= nil and not schema.hex(app.icon_sha256, 64) then return nil, "invalid icon_sha256" end
   if app.tags ~= nil and not validStrings(app.tags, 10, tag) then return nil, "invalid tags" end
+  if app.category ~= nil and not index.validCategory(app.category) then return nil, "invalid category" end
+  if app.github_stars ~= nil and not schema.integer(app.github_stars, 0) then return nil, "invalid github_stars" end
+  if app.downloads ~= nil and not schema.integer(app.downloads, 0) then return nil, "invalid downloads" end
   if not validLicense(app.license) then return nil, "invalid license" end
   if not schema.integer(app.size, 1) then return nil, "invalid size" end
 
@@ -173,6 +181,10 @@ function index.decode(bytes)
     app.security = knownObject(app.security, securityFields)
     if version.minor == "0" and (app.icon_url ~= nil or app.icon_sha256 ~= nil) then
       return nil, "apps[" .. i .. "]: icon fields require index schemaVersion 1.1.0 or newer"
+    end
+    if (version.minor == "0" or version.minor == "1")
+      and (app.category ~= nil or app.github_stars ~= nil or app.downloads ~= nil) then
+      return nil, "apps[" .. i .. "]: category and statistics require index schemaVersion 1.2.0 or newer"
     end
     local ok, appError = index.validateApp(app)
     if not ok then return nil, "apps[" .. i .. "]: " .. appError end

@@ -1,13 +1,14 @@
 # OpenShelf Lua Companion (`apps/lua/openshelf`)
 
-OpenShelf brings the Pit Lane v2 catalog, installation, and updates to CSP Lua apps.
-The default window is 340 × 680 and uses its packaged icon and native CSP controls.
+OpenShelf brings catalog discovery, installation, and hot updates to CSP Lua apps.
+The 780 × 540 companion uses DirectWrite typography and separates discovery, installed apps,
+and network settings. It requires CSP 0.3.1 build 4302 or newer.
 
 - `manifest.ini` describes the CSP Lua app.
 - `defaults.json` defines the default v1 `RegistrySource` and CN-first mirrors.
 - `openshelf.lua` initializes the companion once and renders the active state each frame.
 - `lib/controller.lua` and `lib/ui_feedback.lua` connect catalog and engine callbacks to the view and translate diagnostics.
-- `lib/ui.lua`, `lib/ui_state.lua`, and `lib/ui_csp.lua` provide the Pit Lane view, actions, and CSP renderer.
+- `lib/ui.lua`, `lib/ui_state.lua`, and `lib/ui_csp.lua` provide the store view, actions, and CSP renderer.
 - `companion-files.txt` is the shared release inventory for packaging and self-update.
 - `lib/json.lua` and `lib/semver.lua` provide typed JSON containers, deterministic encoding, and SemVer precedence.
 - `lib/path.lua` and `lib/manifest.lua` validate Windows-relative paths and track installed-app ownership.
@@ -16,7 +17,7 @@ The default window is 340 × 680 and uses its packaged icon and native CSP contr
 - `lib/index.lua` and `lib/schema.lua` validate catalog metadata, app entries, and shared contract fields.
 - `lib/catalog.lua` synchronizes sources and caches verified catalog snapshots.
 - `lib/icons.lua` resolves installed and shelf icons through the injected filesystem and transport.
-- `lib/net.lua` and `lib/mirrors.lua` handle injected HTTP GET, mirror selection, and cooldowns.
+- `lib/net.lua` and `lib/mirrors.lua` handle HTTP requests, mirror selection, and cooldowns.
 - `lib/csp_adapter.lua` adapts public CSP file, ZIP, Web, and app lifecycle APIs.
 - `lib/download.lua` and `lib/archive.lua` verify downloads and stage safe archive contents.
 - `lib/engine.lua`, `lib/install_plan.lua`, and `lib/transaction.lua` manage installed apps and file rollback.
@@ -51,6 +52,8 @@ remains usable. The catalog starts on the first window render and keeps a verifi
 catalog visible when all sources fail. The discovery list comes from the catalog and the
 installed list comes from the local manifest. Custom market sources and mirror toggles
 apply for the current companion session.
+Catalog 1.2.0 can include an independent category, GitHub stars, and OpenShelf install
+counts. The detail page shows the catalog summary and facts from the same index.
 
 Use `runtime.new(environment)` with CSP globals at the app entry or fake namespaces in tests.
 `adapter.capabilities` reports available APIs and `adapter.call("web", "get", ...)` wraps
@@ -131,18 +134,21 @@ The jsDelivr rule handles raw GitHub content pinned to a full commit SHA.
 
 ### Redirect policy
 
-On 2026-12-16, the owner approved a P3b contract exception in item 254 for the
-public CSP Web transport. The companion opts into `redirectPolicy = "follow"` so
-catalog sync, mirror lists, plugin and self-update archives, and shelf icons can
-use the built-in transport. CSP build 4302's public Web API handles redirect hops
-internally and exposes no public no-follow option or per-hop callback.
+The companion opts into `redirectPolicy = "follow"` under the owner-approved CSP
+Web transport exception. It covers GETs for catalog sync, mirror lists, plugin
+and self-update archives, and shelf icons. The owner extended the exception
+to install-event POSTs in ASS-182. Those POSTs derive
+`https://<host>/api/v1/apps/<id>/install-event` from the catalog source's
+`https://<host>/api/v1/index.json` address, using the same allowlisted host.
+CSP build 4302's public Web API follows redirect hops internally.
 
 Before each initial request, OpenShelf requires HTTPS and an exact hostname match
 in the source allowlist. It rejects userinfo, ports, trailing dots, lookalike
 domains, and `api.github.com`. OpenShelf cannot verify the hosts visited after
-that initial URL. Each request using the exception emits a `redirect_follow`
-diagnostic with the approved initial hostname. P4 will verify live sync,
-downloads, icon rendering, and diagnostics in CSP.
+that initial URL. Each GET or install-event POST using the exception records a
+`redirect_follow` diagnostic with the approved initial hostname. POST diagnostics
+also identify the app. Transport errors, timeouts, and non-2xx POST responses
+are silently ignored and leave the installation result unchanged.
 [CSP Web SDK](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.lua)
 [CSP Web response type](https://github.com/ac-custom-shaders-patch/acc-lua-sdk/blob/main/common/ac_web.d.lua)
 
@@ -189,6 +195,9 @@ functions. Progress includes `stage`, `fraction`, `label` and `cancellable`. Fil
 commit is synchronous and non-cancellable. Callbacks receive `(result, err, details)`.
 Successful transactions include the status, warnings, and network diagnostics. Batch
 updates return `succeeded`, `failed`, and `skipped` lists.
+After a committed plugin install or update, the engine sends a single asynchronous
+install-event POST to the catalog source's allowlisted HTTPS host if the source
+uses `/api/v1/index.json`. POST results are ignored by the installation flow.
 
 Updates and uninstalls require a known idle app. Updates also require a newer version
 from the source recorded at installation. Before writing a Lua app, the engine checks
@@ -232,5 +241,5 @@ manifest or companion record was absent, remove the newly added companion record
 The operator handles locks and interrupted transactions left after process termination.
 CSP exposes ZIP names and extracted bytes through these APIs, so the expanded-size
 limits are checked after CSP returns each individual entry. Live CSP Web behavior,
-compiler availability, file moves and hot reload, fonts, window scaling, and native
-dialogs are P4 checks.
+compiler availability, file moves and hot reload, and DirectWrite and scrolling
+at game resolutions need real-machine verification.

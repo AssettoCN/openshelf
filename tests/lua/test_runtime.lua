@@ -146,10 +146,12 @@ return {
   entryWithFakeUi = function(t)
     local json = require("lib/json")
     local fixture = require("fake_network")
+    local fakeUi = require("fake_ui")
     local oldScript, oldUi, oldAc, oldIo, oldWeb = _G.script, _G.ui, _G.ac, _G.io, _G.web
+    local oldVec2, oldRgbm = _G.vec2, _G.rgbm
     local oldEntry = package.loaded.openshelf
-    local shown = {}
-    local configReads, toggled, requests, respond = 0, false, 0
+    local fake = fakeUi.new()
+    local configReads, requests, respond = 0, 0
     local source = {
       id = "acmods-official", priority = 10, enabled = true, url = "https://openshelf.acmods.cn/api/v1/index.json",
       hostAllowlist = { "openshelf.acmods.cn", "github.com" },
@@ -158,16 +160,7 @@ return {
     local inventory = "apps/lua/openshelf/companion-files.txt\napps/lua/openshelf/openshelf.lua\n"
     local radar = fixture.app("csp-radar")
     radar.name = "目录中的雷达"
-    _G.script, _G.ui = {}, {
-      separator = noop,
-      textWrapped = function(value) shown[value] = true end,
-      button = function(label)
-        if toggled and label:find("###advanced", 1, true) then
-          toggled = false
-          return true
-        end
-      end,
-    }
+    _G.script, _G.ui, _G.vec2, _G.rgbm = {}, fake.native, fakeUi.vec2, fakeUi.rgbm
     _G.ac = { FolderID = { Root = 42 }, getFolder = function(id)
       t.equal(id, 42)
       return "C:/FakeAC"
@@ -177,10 +170,12 @@ return {
         local directory = filename == "C:/FakeAC/apps" or filename == "C:/FakeAC/apps/lua"
           or filename == "C:/FakeAC/apps/lua/openshelf"
         local file = filename:match("/defaults%.json$") or filename:match("/companion%-files%.txt$")
+          or filename:match("/manifest%.ini$")
         return { exists = directory or file ~= nil, isDirectory = directory, isReparsePoint = false }
       end,
       load = function(path)
         if path:match("/companion%-files%.txt$") then return inventory end
+        if path:match("/manifest%.ini$") then return "[ABOUT]\nVERSION = 1.0.0-alpha.1\n" end
         t.equal(path, "C:/FakeAC/apps/lua/openshelf/defaults.json")
         configReads = configReads + 1
         return config
@@ -194,29 +189,36 @@ return {
       package.loaded.openshelf = nil
       require("openshelf")
       t.equal(requests, 0)
-      _G.script.windowMain(0)
-      t.equal(shown[source.url], nil)
-      t.equal(shown["正在同步货架…"], true)
-      t.equal(shown["雷达"], nil)
-      t.equal(shown["手电筒"], nil)
-      _G.script.windowMain(0)
+      local function draw() _G.script.windowMain(0) end
+      fake.frame(draw)
+      t.equal(fake.labels[source.url], nil)
+      assert(fake.labels["正在同步货架…"])
+      t.equal(fake.labels["雷达"], nil)
+      t.equal(fake.labels["手电筒"], nil)
+      fake.frame(draw)
       t.equal(requests, 1)
       respond(nil, { status = 200, body = assert(json.encode(fixture.index(source, { radar }))) })
-      toggled = true
-      _G.script.windowMain(0)
+      fake.frame(draw)
+      assert(fake.labels["目录中的雷达"])
+      assert(fake.labels["v1.0.0-alpha.1"])
+      assert(fake.labels["神力科莎开源插件商店"])
+      assert(fake.labels["在线"])
+      t.equal(fake.labels[source.url], nil)
+      fake.mouse = fakeUi.vec2(20, 145)
+      fake.frame(draw)
+      assert(fake.labels[source.url])
+      t.equal(fake.labels["目录中的雷达"], nil)
+      local diagnostics = fake.labels["+ 诊断日志"][1]
+      fake.mouse = fakeUi.vec2(diagnostics.child.x + diagnostics.from.x + 2, diagnostics.child.y + diagnostics.from.y + 5)
+      fake.frame(draw)
+      assert(fake.labels["openshelf.acmods.cn · 重定向由 CSP 跟随，仅校验初始网址。"])
     end)
     _G.script, _G.ui, _G.ac, _G.io, _G.web = oldScript, oldUi, oldAc, oldIo, oldWeb
+    _G.vec2, _G.rgbm = oldVec2, oldRgbm
     package.loaded.openshelf = oldEntry
     assert(ok, err)
     t.equal(configReads, 1)
     t.equal(requests, 1)
-    for _, label in ipairs({
-      "OpenShelf", "神力科莎开源插件商店", "在线", "目录中的雷达", source.url,
-      "openshelf.acmods.cn · 重定向由 CSP 跟随，仅校验初始网址。",
-    }) do
-      t.equal(shown[label], true)
-    end
-    t.equal(shown["已安装"], nil)
-    t.equal(shown["可更新"], nil)
+    t.equal(fake.labels["可更新"], nil)
   end,
 }

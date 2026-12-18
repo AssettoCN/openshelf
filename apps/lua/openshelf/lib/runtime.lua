@@ -9,12 +9,14 @@ end
 
 local runtime = { baseline = { version = "0.3.1", build = 4302 } }
 local functions = {
-  web = { "get", "request" },
+  web = { "get", "post", "request" },
   io = { "scanZip", "loadFromZip", "load", "save", "createFileDir", "dirExists", "scanDir",
     "deleteFile", "move", "getAttributes" },
   ac = { "uninstallApp", "restartApp", "noticeNewApp", "getPatchVersionCode", "checksumMD5", "checksumSHA256",
     "getFolder", "isLuaAppRunning", "pauseFilesWatching" },
   ui = {
+    "windowSize", "windowHovered", "availableSpace", "setCursor", "rectHovered", "mouseClicked",
+    "pushDWriteFont", "popDWriteFont", "measureDWriteText", "dwriteDrawText", "dwriteDrawTextClipped",
     "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled",
     "button", "inputText", "setNextItemWidth", "checkbox", "progressBar", "time",
     "childWindow", "availableSpaceX", "sameLine", "getCursor", "getCursorX", "setCursorX",
@@ -107,7 +109,7 @@ function runtime.new(environment, options)
   webCapabilities.followsRedirects = not webCapabilities.redirectSafe and field(options, "redirectPolicy") == "follow"
 
   local ui = field(environment, "ui")
-  for _, name in ipairs({ "StyleColor", "StyleVar", "Font", "WindowFlags", "InputTextFlags", "ImageFit" }) do
+  for _, name in ipairs({ "StyleColor", "StyleVar", "Font", "WindowFlags", "InputTextFlags", "ImageFit", "Alignment" }) do
     local values = field(ui, name)
     adapter.capabilities.ui[name] = type(values) == "table"
     if adapter.capabilities.ui[name] then adapter.ui[name] = values end
