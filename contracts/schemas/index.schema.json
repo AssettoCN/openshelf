@@ -6,34 +6,60 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["$meta", "apps"],
-  "if": {
-    "anyOf": [
-      { "properties": { "$meta": { "required": ["selfUpdate"] } } },
-      {
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          { "properties": { "$meta": { "required": ["selfUpdate"] } } },
+          {
+            "properties": {
+              "apps": {
+                "contains": {
+                  "anyOf": [
+                    { "required": ["icon_url"] },
+                    { "required": ["icon_sha256"] }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
         "properties": {
-          "apps": {
-            "contains": {
-              "anyOf": [
-                { "required": ["icon_url"] },
-                { "required": ["icon_sha256"] }
-              ]
+          "$meta": {
+            "properties": {
+              "schemaVersion": { "pattern": "^1\\.[1-9]" }
             }
           }
         }
       }
-    ]
-  },
-  "then": {
-    "properties": {
-      "$meta": {
+    },
+    {
+      "if": {
         "properties": {
-          "schemaVersion": {
-            "pattern": "^1\\.[1-9]"
+          "apps": {
+            "contains": {
+              "anyOf": [
+                { "required": ["category"] },
+                { "required": ["github_stars"] },
+                { "required": ["downloads"] }
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "$meta": {
+            "properties": {
+              "schemaVersion": { "pattern": "^1\\.(?:[2-9]|[1-9][0-9]+)\\." }
+            }
           }
         }
       }
     }
-  },
+  ],
   "properties": {
     "$meta": {
       "type": "object",
@@ -121,7 +147,7 @@
         "car",
         "track"
       ],
-      "description": "Catalog entry category. Future categories are reserved; Phase 1 emits only lua_app."
+      "description": "Catalog entry type. Phase 1 emits only lua_app."
     },
     "securityReview": {
       "type": "object",
@@ -239,8 +265,24 @@
           "pattern": "^[a-f0-9]{64}$",
           "description": "Lowercase hex SHA-256 digest of the icon for companion cache invalidation. Requires schemaVersion >= 1.1.0 within v1."
         },
+        "category": {
+          "type": "string",
+          "enum": ["hud", "driving", "telemetry", "vehicle", "camera", "utility"],
+          "description": "Primary catalog category. Requires schemaVersion >= 1.2.0 within v1."
+        },
+        "github_stars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Star count of the upstream GitHub repository. Requires schemaVersion >= 1.2.0 within v1."
+        },
+        "downloads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Download and install count recorded by OpenShelf. Requires schemaVersion >= 1.2.0 within v1."
+        },
         "tags": {
           "type": "array",
+          "description": "Optional search keywords independent of the primary category.",
           "uniqueItems": true,
           "maxItems": 10,
           "items": {

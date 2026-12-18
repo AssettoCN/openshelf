@@ -16,6 +16,20 @@ This directory is the single source of truth for public OpenShelf v1 contracts.
 
 The optional app fields `icon_url` and `icon_sha256` also require `1.1.0` or later within v1. See [App icons](../docs/contract-v1.md#app-icons).
 
+### Catalog 1.2.0
+
+Starting with `$meta.schemaVersion` 1.2.0, each app can include any combination of three optional fields. Omit all three in 1.0.x and 1.1.x catalogs.
+
+| Field | Meaning |
+| --- | --- |
+| `category` | One primary category from `hud`, `driving`, `telemetry`, `vehicle`, `camera`, or `utility`. The platform supplies it for every app. |
+| `github_stars` | Nonnegative integer from the upstream GitHub repository's `stargazers_count`. Before the first sync, omit it or use `0`. |
+| `downloads` | Nonnegative integer counting downloads and installs recorded by OpenShelf. |
+
+`tags` remains optional and accepts up to 10 unique lowercase slugs for search and display. Use `category` alone for category navigation and filtering.
+
+See [the 1.2.0 example](examples/index-1.2.0.json) for a catalog with zero counts. The [1.1.0 example](examples/index.json) and its [fingerprint](examples/index-md5.json) remain available for compatibility tests.
+
 ## Packaging Invariant
 
 v1 strictly prohibits nested subpath extraction. Every app is packaged as either one independent GitHub repository (`source_zip`, stripping exactly one outer directory) or one standard Release `.zip` (`release_zip`, verified by `whole_sha256`).
