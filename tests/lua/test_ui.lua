@@ -215,15 +215,15 @@ return {
     f.render("update/" .. radar)
     t.equal(updated, radar)
     t.equal(state.detail, nil)
-    state.progress[light] = { stage = "downloading", label = "下载中", cancellable = true }
+    state.progress[light] = { stage = "downloading", label = "下载安装包", fraction = 0.15, cancellable = true }
     f.render()
     t.equal(f.bars, 2)
-    assert(seen(f, "下载中"))
+    assert(seen(f, "下载安装包 15%"))
     local segmentStart = f.rects[#f.rects]
     for _, rect in ipairs(f.rects) do
       if rect.last.y - rect.first.y == 4 then segmentStart = rect end
     end
-    f.time = 0.3
+    state.progress[light].fraction = 0.4
     f.render("cancel/" .. light)
     t.equal(cancelled, light)
     t.equal(state.detail, nil)
@@ -231,7 +231,8 @@ return {
     for _, rect in ipairs(f.rects) do
       if rect.last.y - rect.first.y == 4 then segmentLater = rect end
     end
-    assert(segmentLater.first.x > segmentStart.first.x)
+    t.equal(segmentLater.first.x, segmentStart.first.x)
+    assert(segmentLater.last.x > segmentStart.last.x)
     state.progress[light] = nil
     f.render("tab-installed")
     t.equal(f.controls["update-all"].label, "全部更新 (1)")
@@ -239,14 +240,25 @@ return {
     assert(seen(f, "v1.0.0 → v2.0.0") and seen(f, "可更新"))
     f.render("update-all")
     t.equal(batch, radar)
-    state.progress[radar] = { stage = "writing", label = "写入中", fraction = 3, cancellable = false }
+    state.progress[radar] = { stage = "writing", label = "写入并热加载", fraction = 3, cancellable = false }
     f.render()
-    assert(seen(f, "写入中  100%"))
+    assert(seen(f, "写入并热加载 100%"))
     t.equal(f.bars, 2)
     t.equal(f.controls["cancel/" .. radar], nil)
     t.equal(f.controls["uninstall/" .. radar], nil)
     t.equal(f.controls["update-all"].label, "全部更新 (0)")
     t.equal(f.controls["update-all"].enabled, false)
+    state.progress[radar] = { stage = "complete", label = "更新完成", fraction = 1, cancellable = false }
+    f.render()
+    assert(seen(f, "更新完成 100%"))
+    local fill
+    for _, rect in ipairs(f.rects) do
+      if rect.last.y - rect.first.y == 4 then fill = rect end
+    end
+    t.equal(fill.color[1], 52 / 255)
+    t.equal(fill.color[2], 211 / 255)
+    t.equal(fill.color[3], 153 / 255)
+    t.equal(f.controls["cancel/" .. radar], nil)
     state.progress[radar], state.updates[radar] = nil, nil
     f.render("tab-discover")
     assert(seen(f, "已安装"))
@@ -269,9 +281,9 @@ return {
     f.render()
     t.equal(f.controls["update-companion"], nil)
     t.equal(starts, 1)
-    state.selfUpdate.progress = { fraction = 0.64, label = "下载中", cancellable = true }
+    state.selfUpdate.progress = { fraction = 0.62, label = "下载安装包", cancellable = true }
     f.render()
-    assert(seen(f, "下载中  64%"))
+    assert(seen(f, "下载安装包 62%"))
     f.render("cancel-companion")
     t.equal(cancelled, true)
     state.selfUpdate = nil

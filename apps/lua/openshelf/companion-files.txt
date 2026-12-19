@@ -24,9 +24,11 @@ apps/lua/openshelf/lib/schema.lua
 apps/lua/openshelf/lib/selfupdate.lua
 apps/lua/openshelf/lib/semver.lua
 apps/lua/openshelf/lib/transaction.lua
+apps/lua/openshelf/lib/transfer_progress.lua
 apps/lua/openshelf/lib/ui.lua
 apps/lua/openshelf/lib/ui_csp.lua
 apps/lua/openshelf/lib/ui_feedback.lua
+apps/lua/openshelf/lib/ui_scale.lua
 apps/lua/openshelf/lib/ui_state.lua
 apps/lua/openshelf/manifest.ini
 apps/lua/openshelf/openshelf.lua

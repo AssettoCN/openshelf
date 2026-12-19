@@ -4,6 +4,14 @@ OpenShelf brings catalog discovery, installation, and hot updates to CSP Lua app
 The 780 × 540 companion uses DirectWrite typography and separates discovery, installed apps,
 and network settings. It requires CSP 0.3.1 build 4302 or newer.
 
+Use **设置与镜像 → 界面缩放** to switch between automatic DPI scaling and
+100%, 125%, 150%, 175%, or 200%. Automatic mode uses CSP DPI and physical render
+resolution. The resize limit uses 85% of a single screen, converted to CSP's
+DPI-adjusted window units. The first launch and each scale change can enlarge
+an older saved window to fit the layout. A narrow or short window reduces the rendered scale
+to keep controls accessible. The companion stores the selection and migration
+marker in its local `ui-settings.json`.
+
 - `manifest.ini` describes the CSP Lua app.
 - `defaults.json` defines the default v1 `RegistrySource` and CN-first mirrors.
 - `openshelf.lua` initializes the companion once and renders the active state each frame.
@@ -193,6 +201,12 @@ from each `options.onState(snapshot)` notification onto the UI state. Wire
 Pass `nil` as `ids` to update every eligible app. Install and update return cancellation
 functions. Progress includes `stage`, `fraction`, `label` and `cancellable`. File
 commit is synchronous and non-cancellable. Callbacks receive `(result, err, details)`.
+The player sees 15% while a download starts, up to 62% while waiting, 72% at
+verification, 84% at extraction, and 94% during writing and hot reload. Future
+transports that report downloaded bytes can map those events from 15% to 70%.
+A mirror retry shows the download stage while preserving the percentage already reached. A
+successful transfer displays a green 100% bar for one second. Batch updates
+show both the overall progress and the individual package stages.
 Successful transactions include the status, warnings, and network diagnostics. Batch
 updates return `succeeded`, `failed`, and `skipped` lists.
 After a committed plugin install or update, the engine sends a single asynchronous
@@ -230,7 +244,9 @@ after a verified current catalog supplies an eligible update.
 
 The lock and verified backup files are staged under `apps/.openshelf-work`, configurable
 through `options.workDir`. Self-update releases the lock before calling the public
-`ac.restartApp()`. A successful callback reports `result.backupPath`. The verified
+`ac.restartApp()`. The companion UI shows the completed transfer for one second
+and gives any active plugin transfers time to finish before requesting restart.
+A successful callback reports `result.backupPath`. The verified
 backups stay there across restart, including when restart is unavailable or fails.
 An incomplete rollback also reports the retained recovery path. Keep that directory
 until the new companion runs successfully, then remove it manually. To recover, close

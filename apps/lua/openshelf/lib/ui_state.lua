@@ -37,6 +37,7 @@ function model.newState(initial)
     feedback = initial.feedback,
     version = initial.version,
     cspStatus = initial.cspStatus,
+    uiScaleMode = initial.uiScaleMode or "auto",
   }
 end
 
@@ -82,10 +83,15 @@ function model.categoryCounts(items)
   return counts
 end
 
+local function busy(state, id)
+  local record = state.progress[id]
+  return record and record.stage ~= "complete"
+end
+
 function model.pendingUpdates(state)
   local ids = {}
   for id in pairs(state.installed or {}) do
-    if state.updates[id] and not state.progress[id] then ids[#ids + 1] = id end
+    if state.updates[id] and not busy(state, id) then ids[#ids + 1] = id end
   end
   table.sort(ids)
   return ids
@@ -113,7 +119,7 @@ function model.newActions(state, hooks)
   local actions = { available = {} }
   for _, name in ipairs({
     "install", "startUpdate", "cancelUpdate", "updateAll", "uninstall", "addSource", "setMirrorEnabled",
-    "refresh", "startSelfUpdate", "cancelSelfUpdate",
+    "refresh", "startSelfUpdate", "cancelSelfUpdate", "setUiScaleMode",
   }) do
     actions.available[name] = type(hooks[name]) == "function"
   end
@@ -148,6 +154,10 @@ function model.newActions(state, hooks)
   function actions.clearQuery() state.query = "" end
   function actions.toggleDiagnostics() state.diagnosticsOpen = not state.diagnosticsOpen end
 
+  function actions.setUiScaleMode(mode)
+    if available.setUiScaleMode then hooks.setUiScaleMode(mode) end
+  end
+
   function actions.install(id)
     local item = model.findItem(state, id)
     if available.install and state.installed and not installed(id) and not state.progress[id]
@@ -173,7 +183,7 @@ function model.newActions(state, hooks)
   end
 
   function actions.startUpdate(id)
-    if available.startUpdate and installed(id) and state.updates[id] and not state.progress[id] then
+    if available.startUpdate and installed(id) and state.updates[id] and not busy(state, id) then
       hooks.startUpdate(id)
     end
   end
@@ -184,14 +194,14 @@ function model.newActions(state, hooks)
   end
 
   function actions.updateAll()
-    if not available.updateAll then return end
+    if not available.updateAll or state.batchUpdate then return end
     local ids = model.pendingUpdates(state)
     if #ids > 0 then hooks.updateAll(ids) end
   end
 
   function actions.requestUninstall(id)
     local record = installed(id)
-    if available.uninstall and record and not state.progress[id] and not state.uninstallConfirm then
+    if available.uninstall and record and not busy(state, id) and not state.uninstallConfirm then
       state.uninstallConfirm = { id = id, version = record.version }
     end
   end
@@ -203,7 +213,7 @@ function model.newActions(state, hooks)
     actions.cancelUninstall()
     if not confirmation or not available.uninstall then return end
     local record = installed(confirmation.id)
-    if record and record.version == confirmation.version and not state.progress[confirmation.id] then
+    if record and record.version == confirmation.version and not busy(state, confirmation.id) then
       hooks.uninstall(confirmation.id)
     end
   end

@@ -42,7 +42,7 @@ return {
     t.equal(writes[1], target .. "lib/data.lua")
     t.equal(writes[#writes], fixture.manifestPath)
     t.equal(table.concat(stages, ","), "downloading,verifying,extracting,writing,complete")
-    t.equal(table.concat(fractions, ","), "nil,nil,nil,nil,1")
+    t.equal(table.concat(fractions, ","), "0.15,0.72,0.84,0.94,1")
   end,
 
   sizeAndDigestFailuresLeaveInstalledDiskUntouched = function(t)
@@ -61,25 +61,35 @@ return {
     t.equal(#fake.requests, 2)
   end,
 
-  showsDownloadingAgainWhileRetryingAnInvalidMirror = function(t)
+  retriesAnInvalidMirrorWithoutRegressingVisibleProgress = function(t)
     local fake = fixture.new()
     local app = release(fake)
     table.insert(fake.mirrors, 1, { id = "prefix", baseUrl = "https://ghfast.top", priority = 5,
       region = "CN", enabled = true, mode = "prefix" })
     fake.routes["https://ghfast.top/" .. app.download_url] = { body = string.rep("x", app.size), delay = true }
     fake.routes[app.download_url].delay = true
-    local client = fake.client({ app })
+    local observed = {}
+    local client = fake.client({ app }, { onState = function(state)
+      local progress = state.progress[id]
+      if progress then observed[#observed + 1] = progress end
+    end })
     local result, failure
     client.install(id, function(value, err) result, failure = value, err end)
     t.equal(client.snapshot().progress[id].stage, "downloading")
     fake.release()
     local retry = client.snapshot().progress[id]
     t.equal(retry.stage, "downloading")
-    t.equal(retry.fraction, nil)
+    t.equal(retry.fraction, 0.72)
+    t.equal(retry.label, "下载安装包")
     t.equal(retry.cancellable, true)
     t.equal(#fake.requests, 2)
     t.equal(fixture.count(fake, "write"), 0)
+    local retryIndex = #observed
     fake.release()
+    local verified = observed[retryIndex + 1]
+    t.equal(verified.stage, "verifying")
+    t.equal(verified.fraction, 0.72)
+    t.equal(verified.label, "校验文件（SHA-256）")
     assert(result, failure)
     t.equal(result.record.sha256, app.whole_sha256)
   end,

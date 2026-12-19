@@ -210,18 +210,30 @@ return {
     fake.routes[descriptor.download_url].delay = true
     fake.files["defaults.json"] = assert(json.encode({ defaultRegistry = fake.source, defaultMirrors = fake.mirrors }))
     fake.files["companion-files.txt"] = fake.bytes(root .. "companion-files.txt")
-    local app = controller.new(fake.adapter, { frameClock = slowFilesystem(fake) })
+    local diskClock, elapsed = slowFilesystem(fake), 0
+    local app = controller.new(fake.adapter, { frameClock = function() return diskClock() + elapsed end })
     app.start()
     t.equal(app.state.selfUpdate.version, descriptor.version)
     app.actions.startSelfUpdate()
-    t.equal(app.state.selfUpdate.progress.label, "下载中")
-    t.equal(app.state.selfUpdate.progress.fraction, nil)
+    t.equal(app.state.selfUpdate.progress.label, "下载安装包")
+    t.equal(app.state.selfUpdate.progress.fraction, 0.15)
     fake.release()
     t.equal(app.state.selfUpdate.pending, true)
     for _ = 1, 200 do
       app.updateFrame()
-      if app.state.feedback then break end
+      if app.state.selfUpdate.progress.stage == "complete" then break end
     end
+    t.equal(app.state.selfUpdate.progress.label, "更新完成")
+    t.equal(app.state.selfUpdate.progress.fraction, 1)
+    t.equal(fixture.count(fake, "restartApp"), 0)
+    t.equal(fake.bytes(fixture.lockPath), nil)
+    elapsed = 0.9
+    app.updateFrame()
+    t.equal(app.state.selfUpdate.progress.fraction, 1)
+    t.equal(fixture.count(fake, "restartApp"), 0)
+    elapsed = 1.1
+    app.updateFrame()
+    t.equal(fixture.count(fake, "restartApp"), 1)
     t.equal(app.state.feedback.text, "伴侣已更新。")
     t.equal(fake.bytes(root .. "openshelf.lua"), replacement)
     t.equal(app.state.selfUpdate, nil)

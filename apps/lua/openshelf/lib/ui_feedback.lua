@@ -1,11 +1,8 @@
 local registry = require("lib/registry")
 local schema = require("lib/schema")
+local transfer = require("lib/transfer_progress")
 
 local feedback = {}
-local progressLabels = {
-  downloading = "下载中", verifying = "校验中", extracting = "解压中", staging = "备份与暂存",
-  writing = "写入中", complete = "完成", failed = "操作失败", cancelled = "已取消",
-}
 local fragments = {
   { "rollback incomplete", "部分文件未能恢复，请检查备份。" },
   { "target app is running", "请先关闭目标插件。" },
@@ -86,7 +83,7 @@ end
 
 function feedback.progress(record)
   return { stage = record.stage, fraction = record.fraction,
-    label = progressLabels[record.stage] or "处理中", cancellable = record.cancellable }
+    label = record.label or transfer.record(record.stage).label, cancellable = record.cancellable }
 end
 
 return feedback
