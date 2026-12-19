@@ -200,6 +200,10 @@ from each `options.onState(snapshot)` notification onto the UI state. Wire
 Pass `nil` as `ids` to update every eligible app. Install and update return cancellation
 functions. Progress includes `stage`, `fraction`, `label` and `cancellable`. File
 commit is synchronous and non-cancellable. Callbacks receive `(result, err, details)`.
+The player sees 15% while a download starts, up to 62% while waiting, 72% at
+verification, 84% at extraction, and 94% during writing and hot reload. A
+successful transfer displays a green 100% bar for one second. Batch updates
+show both the overall progress and the individual package stages.
 Successful transactions include the status, warnings, and network diagnostics. Batch
 updates return `succeeded`, `failed`, and `skipped` lists.
 After a committed plugin install or update, the engine sends a single asynchronous
@@ -237,7 +241,9 @@ after a verified current catalog supplies an eligible update.
 
 The lock and verified backup files are staged under `apps/.openshelf-work`, configurable
 through `options.workDir`. Self-update releases the lock before calling the public
-`ac.restartApp()`. A successful callback reports `result.backupPath`. The verified
+`ac.restartApp()`. The companion UI shows the completed transfer for one second
+and gives any active plugin transfers time to finish before requesting restart.
+A successful callback reports `result.backupPath`. The verified
 backups stay there across restart, including when restart is unavailable or fails.
 An incomplete rollback also reports the retained recovery path. Keep that directory
 until the new companion runs successfully, then remove it manually. To recover, close

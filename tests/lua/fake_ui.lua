@@ -7,7 +7,7 @@ local vec2 = fakeUi.vec2
 local function noop() end
 
 function fakeUi.new(w, h)
-  local fake = { width = w or 780, height = h or 540, scrolls = {}, edit = {}, time = 0 }
+  local fake = { width = w or 780, height = h or 540, scrolls = {}, edit = {} }
   local native = {
     Alignment = { Start = 0, Center = 0.5 }, InputTextFlags = { Placeholder = 400 },
     WindowFlags = { NoBackground = 128, ThinScrollbar = 0x80000000 },
@@ -84,7 +84,6 @@ function fakeUi.new(w, h)
   native.rectVisible = function(first, last)
     return fake.visible ~= false and first.y < (child and child.h or fake.height) and last.y > 0
   end
-  native.time = function() return fake.time end
   native.drawRectFilled = function(first, last, color, radius)
     assert(first.x >= 0 and last.x <= (child and child.w or fake.width) + 1e-9 and last.x > first.x)
     assert(last.y > first.y and color)

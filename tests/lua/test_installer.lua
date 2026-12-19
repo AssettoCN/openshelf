@@ -42,7 +42,7 @@ return {
     t.equal(writes[1], target .. "lib/data.lua")
     t.equal(writes[#writes], fixture.manifestPath)
     t.equal(table.concat(stages, ","), "downloading,verifying,extracting,writing,complete")
-    t.equal(table.concat(fractions, ","), "nil,nil,nil,nil,1")
+    t.equal(table.concat(fractions, ","), "0.15,0.72,0.84,0.94,1")
   end,
 
   sizeAndDigestFailuresLeaveInstalledDiskUntouched = function(t)
@@ -61,7 +61,7 @@ return {
     t.equal(#fake.requests, 2)
   end,
 
-  showsDownloadingAgainWhileRetryingAnInvalidMirror = function(t)
+  retriesAnInvalidMirrorWithoutRegressingVisibleProgress = function(t)
     local fake = fixture.new()
     local app = release(fake)
     table.insert(fake.mirrors, 1, { id = "prefix", baseUrl = "https://ghfast.top", priority = 5,
@@ -75,7 +75,8 @@ return {
     fake.release()
     local retry = client.snapshot().progress[id]
     t.equal(retry.stage, "downloading")
-    t.equal(retry.fraction, nil)
+    t.equal(retry.fraction, 0.72)
+    t.equal(retry.label, "校验文件（SHA-256）")
     t.equal(retry.cancellable, true)
     t.equal(#fake.requests, 2)
     t.equal(fixture.count(fake, "write"), 0)

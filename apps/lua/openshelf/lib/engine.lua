@@ -10,6 +10,7 @@ local schema = require("lib/schema")
 local selfupdate = require("lib/selfupdate")
 local semver = require("lib/semver")
 local transaction = require("lib/transaction")
+local transferProgress = require("lib/transfer_progress")
 
 local engine = {}
 local frameBudget = 0.004
@@ -53,7 +54,7 @@ function engine.new(adapter, defaults, options)
 
   local client, catalog, active = {}, nil, {}
   local ready = {}
-  local writing
+  local writing, pendingRestart
   local frameClock = options.frameClock
   local primary = options.selfUpdateSourceId or (defaults.defaultRegistry and defaults.defaultRegistry.id)
   local companionId = "openshelf"
@@ -154,6 +155,13 @@ function engine.new(adapter, defaults, options)
 
   local function progress(op, value)
     if active[op.id] ~= op then return end
+    if value.stage == "downloading" and not op.downloadStart and frameClock then op.downloadStart = frameClock() end
+    local previous = op.progress
+    -- ASS-184 requires monotonic progress. If SHA-256 rejects a mirror, keep
+    -- the visible milestone until the replacement download also verifies.
+    if previous and previous.fraction > value.fraction then
+      value.fraction, value.label = previous.fraction, previous.label
+    end
     op.progress = value
     publish()
   end
@@ -162,20 +170,18 @@ function engine.new(adapter, defaults, options)
     if active[op.id] ~= op then return end
     op.work = nil
     if writing == op then writing = nil end
-    op.progress = { stage = result and "complete" or (failure == "cancelled" and "cancelled" or "failed"),
-      fraction = result and 1 or nil, label = result and "Complete" or failure, cancellable = false }
+    if result and result.status == "uninstalled" then op.progress = nil
+    else
+      local stage = result and "complete" or (failure == "cancelled" and "cancelled" or "failed")
+      op.progress = transferProgress.record(stage, result and result.status)
+    end
     if op.lock then
       local ok, lockError = op.lock.release()
       if ok ~= true then op.warnings[#op.warnings + 1] = lockError or "self-update lock release failed" end
     end
     if result then
       result.warnings, result.diagnostics = op.warnings, op.diagnostics or {}
-      if op.self then
-        local restarted, restartError = callAc("restartApp")
-        if restartError or restarted == false then
-          op.warnings[#op.warnings + 1] = (restartError or "ac.restartApp returned false") .. "; restart manually"
-        end
-      elseif result.status ~= "uninstalled" then
+      if not op.self and result.status ~= "uninstalled" then
         local noticed, noticeError = callAc("noticeNewApp", op.id)
         if noticed ~= true then op.warnings[#op.warnings + 1] = noticeError or "CSP did not reload the installed app" end
       end
@@ -183,10 +189,42 @@ function engine.new(adapter, defaults, options)
     publish()
     active[op.id] = nil
     publish()
-    op.done(result, failure, { warnings = op.warnings, diagnostics = op.diagnostics or {} })
+    local function notify()
+      if result and op.self then
+        local restarted, restartError = callAc("restartApp")
+        if restartError or restarted == false then
+          op.warnings[#op.warnings + 1] = (restartError or "ac.restartApp returned false") .. "; restart manually"
+        end
+      end
+      op.done(result, failure, { warnings = op.warnings, diagnostics = op.diagnostics or {} })
+    end
+    if result and op.self and options.holdSelfRestart and frameClock then
+      pendingRestart = { at = frameClock() + transferProgress.holdSeconds, notify = notify }
+    else
+      notify()
+    end
   end
 
   function client.updateFrame()
+    if pendingRestart and not next(active) and frameClock() >= pendingRestart.at then
+      local restart = pendingRestart.notify
+      pendingRestart = nil
+      restart()
+    end
+    if frameClock and next(active) then
+      local now = frameClock()
+      for _, op in pairs(active) do
+        local record = op.progress
+        if op.downloadStart and record and record.stage == "downloading" and not record.hasBytes then
+          local fraction = transferProgress.elapsed(now - op.downloadStart)
+          if transferProgress.percent(fraction) > transferProgress.percent(record.fraction) then
+            local advanced = transferProgress.record("downloading")
+            advanced.fraction = fraction
+            progress(op, advanced)
+          end
+        end
+      end
+    end
     while #ready > 0 do
       local op = table.remove(ready, 1)
       local work = op.work
@@ -221,7 +259,7 @@ function engine.new(adapter, defaults, options)
       done(nil, "invalid app id")
       return nil
     end
-    if writing or active[id] then
+    if writing or active[id] or (isSelf and pendingRestart) then
       done(nil, "another operation is in progress")
       return nil
     end
@@ -235,7 +273,7 @@ function engine.new(adapter, defaults, options)
   end
 
   local function writingProgress(op)
-    progress(op, { stage = "writing", label = "Writing files", cancellable = false })
+    progress(op, transferProgress.record("writing"))
   end
 
   local function commit(op, model, apply, cleanup)
@@ -290,7 +328,7 @@ function engine.new(adapter, defaults, options)
     writing = op
     local checkpoint = op.checkpoint
     if op.self then
-      progress(op, { stage = "staging", label = "Staging update and backing up files", cancellable = false })
+      progress(op, transferProgress.record("staging"))
       if op.nextFrame then op.nextFrame() end
     end
     local model, failure, manifestBytes = readManifest()
@@ -499,7 +537,7 @@ function engine.new(adapter, defaults, options)
     return finish(op, { id = id, status = "uninstalled", native = native == true })
   end
 
-  function client.updateAll(ids, done)
+  function client.updateAll(ids, done, onItem)
     if type(ids) == "function" then done, ids = ids, nil end
     done = done or noop
     local snapshot = client.snapshot()
@@ -535,6 +573,7 @@ function engine.new(adapter, defaults, options)
           summary.skipped[#summary.skipped + 1] = { id = id, reason = reason }
         else
           pending = true
+          if onItem then onItem(id, i, #selected) end
           client.update(id, function(result, failure)
             if result then summary.succeeded[#summary.succeeded + 1] = result
             else summary.failed[#summary.failed + 1] = { id = id, error = failure } end

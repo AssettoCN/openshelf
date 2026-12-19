@@ -10,6 +10,7 @@ local registry = require("lib/registry")
 local schema = require("lib/schema")
 local selfupdate = require("lib/selfupdate")
 local semver = require("lib/semver")
+local transfer = require("lib/transfer_progress")
 local ui = require("lib/ui")
 local uiScale = require("lib/ui_scale")
 
@@ -55,6 +56,8 @@ function controller.new(adapter, options)
   local started, sequence = false, 0
   local sources, mirrorSettings = {}, {}
   local byId, iconOffers = {}, {}
+  local completed, batchExpires = {}, nil
+  local clock = options.frameClock or os.preciseClock or os.clock
 
   local function note(message)
     if not message or state.diagnostics[1] == message then return end
@@ -112,10 +115,25 @@ function controller.new(adapter, options)
     state.installed, state.installedError = installed, snapshot.error ~= nil
     state.updates, state.progress = snapshot.updates or {}, {}
     for id, record in pairs(snapshot.progress or {}) do
+      local display = feedback.progress(record)
+      if record.stage == "complete" then
+        completed[id] = completed[id] or { progress = display, expires = clock() + transfer.holdSeconds }
+      elseif record.stage ~= "failed" and record.stage ~= "cancelled" then
+        completed[id] = nil
+        if id == companionId then
+          if state.selfUpdate then state.selfUpdate.progress = display end
+        else
+          state.progress[id] = display
+        end
+      end
+    end
+    for id, record in pairs(completed) do
       if id == companionId then
-        if state.selfUpdate then state.selfUpdate.progress = feedback.progress(record) end
+        if state.selfUpdate then state.selfUpdate.progress = record.progress end
+      elseif installed and not installed[id] then
+        completed[id] = nil
       else
-        state.progress[id] = feedback.progress(record)
+        state.progress[id] = record.progress
       end
     end
   end
@@ -237,7 +255,7 @@ function controller.new(adapter, options)
     if not inventory then note("无法读取伴侣文件清单，自更新暂不可用。") end
     catalogClient = (options.newCatalog or catalog.new)(adapter, defaults)
     engineClient, err = (options.newEngine or engine.new)(adapter, defaults, {
-      onState = mapSnapshot, companionFiles = inventory, frameClock = options.frameClock,
+      onState = mapSnapshot, companionFiles = inventory, frameClock = options.frameClock, holdSelfRestart = true,
     })
     if engineClient then
       mapSnapshot(engineClient.snapshot())
@@ -247,12 +265,25 @@ function controller.new(adapter, options)
         local ok, failure = engineClient.cancel(id)
         if not ok then showFeedback(feedback.reason(failure), "warning") end
       end
-      hooks.updateAll = function(ids) engineClient.updateAll(ids, done) end
+      hooks.updateAll = function(ids)
+        engineClient.updateAll(ids, function(result, failure, details)
+          if result and result.succeeded and #result.succeeded == #ids then
+            state.batchUpdate = transfer.record("complete", "updated")
+            batchExpires = clock() + transfer.holdSeconds
+          else
+            state.batchUpdate = nil
+          end
+          done(result, failure, details)
+        end, function(id, position, total)
+          state.batchUpdate = { id = id, position = position, total = total }
+        end)
+      end
       hooks.uninstall = function(id) engineClient.uninstall(id, done) end
       hooks.startSelfUpdate = function()
-        state.selfUpdate.pending = true
+        local offer = state.selfUpdate
+        offer.pending = true
         engineClient.selfUpdate(function(result, failure, details)
-          state.selfUpdate.pending, state.selfUpdate.progress = false, nil
+          offer.pending, offer.progress = false, nil
           done(result, failure, details)
         end)
       end
@@ -294,6 +325,22 @@ function controller.new(adapter, options)
   end
   function app.updateFrame()
     if engineClient then engineClient.updateFrame() end
+    if not next(completed) and not batchExpires then return end
+    local now = clock()
+    for id, record in pairs(completed) do
+      if now >= record.expires then
+        completed[id] = nil
+        if id == companionId then
+          state.selfUpdate = nil
+          refreshOffer()
+        else
+          state.progress[id] = nil
+        end
+      end
+    end
+    if batchExpires and now >= batchExpires then
+      state.batchUpdate, batchExpires = nil, nil
+    end
   end
   return app
 end

@@ -18,7 +18,7 @@ local functions = {
     "windowSize", "windowHovered", "availableSpace", "setCursor", "rectHovered", "mouseClicked",
     "pushDWriteFont", "popDWriteFont", "measureDWriteText", "dwriteDrawText", "dwriteDrawTextClipped",
     "header", "text", "separator", "textWrapped", "offsetCursorY", "textDisabled",
-    "button", "inputText", "setNextItemWidth", "checkbox", "progressBar", "time",
+    "button", "inputText", "setNextItemWidth", "checkbox", "progressBar",
     "childWindow", "availableSpaceX", "sameLine", "getCursor", "getCursorX", "setCursorX",
     "dummy", "beginGroup", "endGroup", "measureText", "itemRectMin", "itemRectMax",
     "drawRect", "drawRectFilled", "drawLine", "drawCircle", "drawText",

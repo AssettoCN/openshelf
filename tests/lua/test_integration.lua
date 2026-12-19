@@ -191,7 +191,8 @@ return {
       fake.routes[raw.download_url].delay = true
       fake.routes[fake.source.url] = { body = assert(json.encode(fixture.index(fake.source, { raw }))) }
       fake.files["defaults.json"] = assert(json.encode({ defaultRegistry = fake.source, defaultMirrors = fake.mirrors }))
-      local app = controller.new(fake.adapter, { frameClock = function() return 0 end })
+      local now = 0
+      local app = controller.new(fake.adapter, { frameClock = function() return now end })
       app.start()
       if old then app.actions.setTab("installed") end
 
@@ -206,21 +207,87 @@ return {
 
       render(kind .. "/" .. radar)
       t.equal(#fake.pending, 1)
-      checkStage("下载中", true)
+      checkStage("下载安装包 15%", true)
+      now = 0.25
+      app.updateFrame()
+      checkStage("下载安装包 15%", true)
+      now = 3.25
+      app.updateFrame()
+      checkStage("下载安装包 39%", true)
+      now = 10
+      app.updateFrame()
+      checkStage("下载安装包 51%", true)
       fake.release()
-      checkStage("下载中", true)
-      for _, label in ipairs({ "校验中", "解压中", "写入中" }) do
+      checkStage("下载安装包 51%", true)
+      for _, label in ipairs({ "校验文件（SHA-256） 72%", "解压中 84%", "写入并热加载 94%" }) do
         app.updateFrame()
-        checkStage(label, label ~= "写入中")
+        checkStage(label, label ~= "写入并热加载 94%")
       end
       app.updateFrame()
-      local _, bars = render()
+      local completeLabel = old and "更新完成 100%" or "安装完成 100%"
+      local labels, bars = render()
+      t.equal(bars, 2)
+      t.equal(labels[completeLabel], true)
+      t.equal(labels["cancel/" .. radar], nil)
+      app.actions.refresh()
+      t.equal(render()[completeLabel], true)
+      now = 10.99
+      app.updateFrame()
+      t.equal(render()[completeLabel], true)
+      now = 11
+      app.updateFrame()
+      labels, bars = render()
       t.equal(bars, 0)
+      t.equal(labels["已安装"], true)
       t.equal(app.state.progress[radar], nil)
       t.equal(app.state.installed[radar].version, raw.version)
       t.equal(fake.bytes(filename), source)
       t.equal(app.state.feedback.text, old and "插件已更新。" or "插件已安装。")
     end
+  end,
+
+  batchProgressAndCompletedRowsShareTheSameTransferComponent = function(t)
+    local fake = installFixture.new()
+    local apps, existing = {}, {}
+    for _, id in ipairs({ flashlight, radar }) do
+      local item = fixture.app(id, "1.1.0")
+      local filename = item.install_target .. "/" .. id .. ".lua"
+      fake.put(filename, "function script.windowMain() end")
+      existing[id] = installFixture.record(id, { filename })
+      fake.serveArchive(item, fake.zip(installFixture.runnable(item, {})))
+      fake.routes[item.download_url].delay = true
+      apps[#apps + 1] = item
+    end
+    fake.installed(existing)
+    fixture.serve(fake, fake.source, apps)
+    fake.files["defaults.json"] = assert(json.encode({ defaultRegistry = fake.source, defaultMirrors = fake.mirrors }))
+    local now = 0
+    local app = controller.new(fake.adapter, { frameClock = function() return now end })
+    app.start()
+    app.actions.setTab("installed")
+    local render = renderWithNative(app)
+    render("update-all")
+    t.equal(render()["1/2 · 下载安装包 8%"], true)
+    fake.release()
+    app.updateFrame()
+    t.equal(render()["1/2 · 校验文件（SHA-256） 36%"], true)
+    for _ = 1, 3 do app.updateFrame() end
+    local labels = render()
+    t.equal(labels["更新完成 100%"], true)
+    t.equal(labels["2/2 · 下载安装包 58%"], true)
+    t.equal(app.state.progress[flashlight].stage, "complete")
+    t.equal(app.state.progress[radar].stage, "downloading")
+
+    fake.release()
+    for _ = 1, 4 do app.updateFrame() end
+    t.equal(app.state.batchUpdate.stage, "complete")
+    t.equal(app.state.feedback.text, "全部更新 · 成功 2 · 失败 0 · 跳过 0")
+    t.equal(render()["更新完成 100%"], true)
+    now = 1
+    app.updateFrame()
+    t.equal(app.state.batchUpdate, nil)
+    t.equal(next(app.state.progress), nil)
+    t.equal(render()["已安装"], true)
   end,
 
   initialSyncMapsStateAndKeepsUiChoices = function(t)
@@ -278,7 +345,7 @@ return {
     t.equal(fake.operations[1].argument, radar)
     fake.snapshot.progress[radar] = { stage = "downloading", fraction = 0.35, cancellable = true }
     fake.onState(fake.snapshot)
-    t.equal(state.progress[radar].label, "下载中")
+    t.equal(state.progress[radar].label, "下载安装包")
     t.equal(state.progress[radar].fraction, 0.35)
     actions.cancelUpdate(radar)
     t.equal(fake.operations[2].action, "cancel")
@@ -321,7 +388,7 @@ return {
     t.equal(#fake.operations, 1)
     fake.snapshot.progress.openshelf = { stage = "verifying", fraction = 0.4, cancellable = true }
     fake.onState(fake.snapshot)
-    t.equal(state.selfUpdate.progress.label, "校验中")
+    t.equal(state.selfUpdate.progress.label, "校验文件（SHA-256）")
     t.equal(fake.render("cancel-companion")["cancel-companion"], "取消")
     t.equal(fake.operations[2].argument, "openshelf")
     fake.operations[1].done(nil, "archive SHA-256 mismatch")

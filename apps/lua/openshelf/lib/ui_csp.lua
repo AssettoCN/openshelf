@@ -7,7 +7,7 @@ local palette = {
   well = { 11, 9, 9 }, tonal = { 41, 35, 35 }, rule = { 43, 37, 37 },
   ink = { 245, 240, 240 }, body = { 195, 185, 185 }, muted = { 160, 149, 149 },
   accent = { 194, 36, 43 }, accentHi = { 218, 46, 54 }, accentSoft = { 68, 26, 31 },
-  success = { 139, 217, 166 }, successFill = { 14, 45, 27 },
+  success = { 139, 217, 166 }, successFill = { 14, 45, 27 }, progressSuccess = { 52, 211, 153 },
   warning = { 244, 197, 125 }, warningFill = { 55, 37, 18 },
   danger = { 255, 172, 169 }, dangerFill = { 66, 20, 24 },
 }
@@ -191,16 +191,9 @@ function backend.new(ui, vec2, rgbm, requestedScale)
     origin = saved
   end
 
-  function view.progress(x, y, w, fraction)
+  function view.progress(x, y, w, fraction, complete)
     view.rect(x, y, w, 4, "rule", 2)
-    if fraction then
-      if fraction > 0 then view.rect(x, y, w * fraction, 4, "accentHi", 2) end
-    else
-      local phase = (api.time and api.time() or 0.5) % 1.2 / 1.2
-      local segment = w * 0.28
-      local offset = (w - segment) * (1 - math.abs(2 * phase - 1))
-      view.rect(x + offset, y, segment, 4, "accentHi", 2)
-    end
+    if fraction > 0 then view.rect(x, y, w * fraction, 4, complete and "progressSuccess" or "accentHi", 2) end
   end
 
   local function drawImage(filename, revision, x, y, side)

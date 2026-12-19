@@ -1,5 +1,6 @@
 local model = require("lib/ui_state")
 local scale = require("lib/ui_scale")
+local progress = require("lib/transfer_progress")
 local ui = { newState = model.newState, newActions = model.newActions }
 
 local railWidth, padding, gap = 192, 16, 12
@@ -92,27 +93,31 @@ local function drawRail(view, state, actions, height, installedCount, updateCoun
     navEnabled and actions.available.refresh and state.catalogStatus ~= "loading", actions.refresh)
 end
 
-local function transfer(view, record, x, y, w, enabled, id, cancel, arg, fallback)
+local function transfer(view, record, x, y, w, enabled, id, cancel, arg, stacked)
   local fraction = record.fraction
-  if type(fraction) ~= "number" or fraction ~= fraction then fraction = nil
+  if type(fraction) ~= "number" or fraction ~= fraction then fraction = 0
   else fraction = math.max(0, math.min(1, fraction)) end
-  local label = record.label or fallback or "下载中"
-  if fraction then label = label .. ("  %d%%"):format(math.floor(fraction * 100 + 0.5)) end
+  local label = ("%s %d%%"):format(record.label or "下载安装包", progress.percent(fraction))
+  local complete = record.stage == "complete"
   local cancellable = record.cancellable ~= false
   local contentWidth = cancellable and w - 70 or w
-  view.text(label, x, y, contentWidth, 22, 13, "warning", "mono")
-  view.progress(x, y + 23, contentWidth, fraction)
-  if cancellable then button(view, id, "取消", x + w - 60, y - 2, 60, "neutral", enabled, cancel, arg) end
+  local lowerCancel = stacked and cancellable
+  view.text(label, x, y, lowerCancel and w or contentWidth, 22, 13, complete and "success" or "warning", "mono")
+  view.progress(x, y + (lowerCancel and 37 or 23), contentWidth, fraction, complete)
+  if cancellable then
+    button(view, id, "取消", x + w - 60, y + (lowerCancel and 24 or -2), 60, "neutral", enabled, cancel, arg)
+  end
 end
 
 local function selfUpdate(view, state, actions, x, y, w)
   local offer = state.selfUpdate
   if not offer then return y end
-  view.rect(x, y, w, 44, "accentSoft", 10)
+  local complete = offer.progress and offer.progress.stage == "complete"
+  view.rect(x, y, w, 44, complete and "successFill" or "accentSoft", 10)
   if offer.pending or offer.progress then
-    local record = offer.progress or { cancellable = false }
+    local record = offer.progress or progress.record("downloading")
     transfer(view, record, x + 12, y + 8, w - 24, actions.available.cancelSelfUpdate,
-      "cancel-companion", actions.cancelSelfUpdate, nil, "正在更新伴侣…")
+      "cancel-companion", actions.cancelSelfUpdate)
   else
     view.text("伴侣有新版本 " .. withVersion(offer.version), x + 12, y + 12, w - 130, 22, 14, "ink", "bold")
     button(view, "update-companion", "更新伴侣", x + w - 100, y + 7, 90, "primary",
@@ -159,8 +164,8 @@ local function discoverCard(view, state, actions, item, x, y, w, h)
 
   local active = state.progress[id]
   if active then
-    transfer(view, active, x + 12, y + h - 39, w - 24, actions.available.cancelUpdate,
-      "cancel/" .. id, actions.cancelUpdate, id)
+    transfer(view, active, x + 12, y + h - 57, w - 24, actions.available.cancelUpdate,
+      "cancel/" .. id, actions.cancelUpdate, id, true)
   else
     view.text(statistics(item), x + 12, y + h - 59, w - 24, 19, 12.5, "muted", "mono")
     if item.blocked then
@@ -253,6 +258,8 @@ local function drawDetail(view, state, actions, item, x, y, w)
     elseif not record and not item.blocked then
       button(view, "install/" .. id, "安装", x + w - 78, y + 16, 78, "primary",
         canInstall(state, actions), actions.install, id)
+    elseif record then
+      view.pill("已安装", x + w - 78, y + 51, 78, 24, "successFill", "success")
     end
   end
 
@@ -296,7 +303,23 @@ local function drawInstalledToolbar(view, state, actions, installedCount, update
     or state.installedError and "无法读取本地插件记录。" or "正在等待本地插件记录。"
   view.text(label, x, y + 32, w - 148, 24, 14, state.installedError and "danger" or "muted")
   button(view, "update-all", ("全部更新 (%d)"):format(#pending), x + w - 132, y + 25, 132, "primary",
-    actions.available.updateAll and #pending > 0, actions.updateAll)
+    actions.available.updateAll and not state.batchUpdate and #pending > 0, actions.updateAll)
+  local batch = state.batchUpdate
+  if batch then
+    local record = batch
+    if batch.id then
+      local item = state.progress[batch.id] or progress.record("downloading")
+      -- ASS-184's stage percentages apply per package. In the batch toolbar,
+      -- weight each package equally and reserve 100% for an all-success result.
+      record = {
+        label = ("%d/%d · %s"):format(batch.position, batch.total, item.label),
+        fraction = math.min(0.99, (batch.position - 1 + item.fraction) / batch.total),
+        cancellable = false,
+      }
+    end
+    transfer(view, record, x, y + 62, w)
+    return y + 100
+  end
   return y + 68
 end
 
@@ -311,11 +334,13 @@ local function drawInstalled(view, state, actions, ids, x, y, w)
       local buttonSpace = (update and 164 or 86)
       local width = w - 84 - (active and 0 or buttonSpace)
       local name = appName(record, item, id)
-      local nameWidth = update and width - 74 or width
+      local hasBadge = update or not active
+      local nameWidth = hasBadge and width - 74 or width
       view.text(name, x + 72, y + 11, nameWidth, 23, 16, "ink", "bold")
-      if update then
+      if hasBadge then
         local badgeX = x + 72 + math.min(nameWidth, view.measure(name, 16, "bold").x) + 6
-        view.pill("可更新", badgeX, y + 10, 61, 22, "warningFill", "warning")
+        view.pill(update and "可更新" or "已安装", badgeX, y + 10, 61, 22,
+          update and "warningFill" or "successFill", update and "warning" or "success")
       end
       local version = withVersion(record.version)
       if update then version = version .. " → " .. withVersion(update) end
