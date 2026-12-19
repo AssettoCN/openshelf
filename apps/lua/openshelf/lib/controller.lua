@@ -11,6 +11,7 @@ local schema = require("lib/schema")
 local selfupdate = require("lib/selfupdate")
 local semver = require("lib/semver")
 local ui = require("lib/ui")
+local uiScale = require("lib/ui_scale")
 
 local controller = {}
 local companionId = "openshelf"
@@ -59,6 +60,14 @@ function controller.new(adapter, options)
     if not message or state.diagnostics[1] == message then return end
     table.insert(state.diagnostics, 1, message)
     if #state.diagnostics > 20 then table.remove(state.diagnostics) end
+  end
+
+  local display = uiScale.new(adapter, options.vec2, function() note("无法保存界面缩放设置。") end)
+  state.uiScaleMode = display.mode()
+  app.requestedUiScale = display.requested
+  hooks.setUiScaleMode = function(mode)
+    display.setMode(mode)
+    state.uiScaleMode = display.mode()
   end
 
   local iconClient = icons.new(adapter or {}, function(event) note(feedback.event(event)) end)

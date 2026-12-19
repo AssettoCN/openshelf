@@ -1,4 +1,5 @@
 local model = require("lib/ui_state")
+local scale = require("lib/ui_scale")
 local ui = { newState = model.newState, newActions = model.newActions }
 
 local railWidth, padding, gap = 192, 16, 12
@@ -336,9 +337,26 @@ local function drawInstalled(view, state, actions, ids, x, y, w)
   return y + 8
 end
 
-local function drawSettings(view, state, actions, x, y, w)
+local function drawSettings(view, state, actions, x, y, w, effectiveScale)
   title(view, "设置与下载镜像", x, y)
   y = y + 38
+  view.text("界面缩放", x, y, nil, nil, 16, "ink", "bold")
+  local percent = math.floor(effectiveScale * 100 + 0.5)
+  if state.uiScaleMode ~= "auto" and percent ~= state.uiScaleMode * 100 then
+    view.text(("当前 · %d%%"):format(percent), x + 80, y + 2, nil, nil, 13, "muted")
+  end
+  y = y + 26
+  local optionX = x
+  for _, mode in ipairs(scale.modes) do
+    local selected = state.uiScaleMode == mode
+    local label = mode == "auto" and (selected and ("自动 · %d%%"):format(percent) or "自动 (DPI)")
+      or ("%d%%"):format(mode * 100)
+    local width = mode == "auto" and 102 or 54
+    button(view, "ui-scale/" .. mode, label, optionX, y, width, selected and "selected" or "neutral",
+      actions.available.setUiScaleMode, actions.setUiScaleMode, mode)
+    optionX = optionX + width + 6
+  end
+  y = y + 46
   if #state.mirrors == 0 then y = paragraph(view, "暂无镜像配置。", x, y, w, "muted") + 10 end
   for _, mirror in ipairs(state.mirrors) do
     view.rect(x, y, w, 54, "card", 10)
@@ -413,7 +431,8 @@ function ui.renderer(view)
       return view.notice("无法使用伴侣界面。需要 CSP 0.3.1 build 4302 或更新版本。")
     end
 
-    local width, height = view.begin()
+    local width, height, effectiveScale = view.begin()
+    if not width then return end
     local ids, updateCount = {}, 0
     for id in pairs(state.installed or {}) do
       ids[#ids + 1] = id
@@ -453,7 +472,7 @@ function ui.renderer(view)
       elseif state.tab == "installed" then
         return drawInstalled(view, state, actions, ids, x, y, w)
       end
-      return drawSettings(view, state, actions, x, y, w)
+      return drawSettings(view, state, actions, x, y, w, effectiveScale)
     end)
   end
 end

@@ -21,6 +21,7 @@ function fakeUi.new(w, h)
     drawLine = noop,
   }
   local child, cursor, activeFont
+  local scale = 1
   local colors, vars = {}, {}
   local function stack(active)
     local entries = {}
@@ -64,7 +65,7 @@ function fakeUi.new(w, h)
     child, cursor = nil, previous
   end
   native.dummy = function(size)
-    assert(child and size.x == 1 and size.y == 1)
+    assert(child and size.x == scale and size.y == scale)
     child.contentHeight = cursor.y + size.y + (fake.scrolls[child.id] or 0)
   end
   native.windowHovered = function()
@@ -85,7 +86,7 @@ function fakeUi.new(w, h)
   end
   native.time = function() return fake.time end
   native.drawRectFilled = function(first, last, color, radius)
-    assert(first.x >= 0 and last.x <= (child and child.w or fake.width) and last.x > first.x)
+    assert(first.x >= 0 and last.x <= (child and child.w or fake.width) + 1e-9 and last.x > first.x)
     assert(last.y > first.y and color)
     fake.rects[#fake.rects + 1] = { first = first, last = last, color = color, radius = radius, child = child }
     if last.y - first.y == 4 then fake.bars = fake.bars + 1 end
@@ -119,7 +120,8 @@ function fakeUi.new(w, h)
   native.inputText = function(label, value, flags)
     local placeholder, id = label:match("^(.-)###(.+)$")
     assert(flags == 400 and itemWidth and cursor.x + itemWidth <= (child and child.w or fake.width))
-    assert(colors.FrameBg and vars.FramePadding and vars.FrameRounding == 14, "missing input style")
+    assert(colors.FrameBg and vars.FramePadding.x == 12 * scale and vars.FramePadding.y == 8 * scale
+      and vars.FrameRounding == 14 * scale, "missing input style")
     fake.inputs[id] = {
       placeholder = placeholder, x = cursor.x + (child and child.x or 0), y = cursor.y + (child and child.y or 0),
       w = itemWidth, clicked = native.windowHovered() and native.rectHovered(cursor, vec2(cursor.x + itemWidth, cursor.y + 32), true),
@@ -128,10 +130,17 @@ function fakeUi.new(w, h)
   end
 
   function fake.instrument(view)
+    local begin = view.begin
+    view.begin = function()
+      local w, h, effective = begin()
+      scale = effective or 1
+      return w, h, effective
+    end
     local hit, button = view.hit, view.button
     view.hit = function(id, x, y, width, height, enabled)
       local offset = child and child.y - (fake.scrolls[child.id] or 0) or 0
-      fake.controls[id] = { x = x + (child and child.x or 0), y = y + offset, w = width, h = height, enabled = enabled }
+      fake.controls[id] = { x = x * scale + (child and child.x or 0), y = y * scale + offset,
+        w = width * scale, h = height * scale, enabled = enabled }
       return hit(id, x, y, width, height, enabled)
     end
     view.button = function(id, label, ...)
@@ -144,7 +153,7 @@ function fakeUi.new(w, h)
 
   function fake.frame(draw, id)
     local control = id and assert(fake.controls[id], "unknown control " .. id)
-    if control then fake.mouse = vec2(control.x + 5, control.y + 5) end
+    if control then fake.mouse = vec2(control.x + control.w / 2, control.y + control.h / 2) end
     clear()
     draw()
     fake.mouse, fake.edit = nil, {}

@@ -4,6 +4,13 @@ OpenShelf brings catalog discovery, installation, and hot updates to CSP Lua app
 The 780 × 540 companion uses DirectWrite typography and separates discovery, installed apps,
 and network settings. It requires CSP 0.3.1 build 4302 or newer.
 
+Use **设置与镜像 → 界面缩放** to switch between automatic DPI scaling and
+100%, 125%, 150%, 175%, or 200%. Automatic mode uses CSP DPI and render
+resolution. The first launch and each scale change can enlarge an older saved
+window to fit the layout. A narrow or short window reduces the rendered scale
+to keep controls accessible. The companion stores the selection and migration
+marker in its local `ui-settings.json`.
+
 - `manifest.ini` describes the CSP Lua app.
 - `defaults.json` defines the default v1 `RegistrySource` and CN-first mirrors.
 - `openshelf.lua` initializes the companion once and renders the active state each frame.

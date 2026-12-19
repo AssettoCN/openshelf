@@ -1,4 +1,5 @@
 local isUiFunction = require("lib/runtime").isUiFunction
+local uiScale = require("lib/ui_scale")
 
 local backend = {}
 local palette = {
@@ -23,7 +24,7 @@ local buttonStyles = {
   neutral = { "tonal", "hover", "ink" },
 }
 
-function backend.new(ui, vec2, rgbm)
+function backend.new(ui, vec2, rgbm, requestedScale)
   local view, colors, api = {}, {}, {}
   local styles, vars, flags = ui.StyleColor or {}, ui.StyleVar or {}, ui.WindowFlags or {}
   local alignment = ui.Alignment or {}
@@ -36,6 +37,7 @@ function backend.new(ui, vec2, rgbm)
   view.ready = canDraw and dwrite and api.childWindow and api.windowSize and api.getCursor and api.setCursor
     and api.dummy and api.rectHovered and api.mouseClicked and api.windowHovered
   local origin, clicked, consumed
+  local scale = 1
   local imageRevisions, missingImages, fontChoices = {}, {}, {}
   local imageLoadingConfigured
   if rgbm then
@@ -45,7 +47,7 @@ function backend.new(ui, vec2, rgbm)
   end
 
   local function point(x, y)
-    return vec2(origin.x + x, origin.y + y)
+    return vec2(origin.x + x * scale, origin.y + y * scale)
   end
 
   local function withFont(kind, draw)
@@ -77,18 +79,21 @@ function backend.new(ui, vec2, rgbm)
   end
 
   function view.begin()
+    local requested = requestedScale and requestedScale() or 1
     origin = api.getCursor()
     clicked, consumed = api.mouseClicked(), false
-    if api.availableSpace then
-      local space = api.availableSpace()
-      return space.x, space.y
+    local space = api.availableSpace and api.availableSpace()
+    if not space then
+      local size = api.windowSize()
+      space = vec2(size.x - origin.x, size.y - origin.y)
     end
-    local size = api.windowSize()
-    return math.max(0, size.x - origin.x), math.max(0, size.y - origin.y)
+    if space.x <= 0 or space.y <= 0 then return end
+    scale = uiScale.effective(requested, space.x, space.y)
+    return space.x / scale, space.y / scale, scale
   end
 
   function view.rect(x, y, w, h, tone, radius)
-    api.drawRectFilled(point(x, y), point(x + w, y + h), colors[tone], radius)
+    api.drawRectFilled(point(x, y), point(x + w, y + h), colors[tone], radius and radius * scale)
   end
 
   function view.visible(x, y, w, h)
@@ -110,6 +115,7 @@ function backend.new(ui, vec2, rgbm)
 
   function view.text(label, x, y, w, h, size, tone, font, wrap, center)
     if not label or label == "" then return end
+    size = size * scale
     withFont(font, function()
       local color = colors[tone or "body"]
       if w then
@@ -122,7 +128,10 @@ function backend.new(ui, vec2, rgbm)
   end
 
   function view.measure(label, size, font, wrapWidth)
-    return withFont(font, function() return api.measureDWriteText(label, size, wrapWidth) end)
+    local physical = withFont(font, function()
+      return api.measureDWriteText(label, size * scale, wrapWidth and wrapWidth * scale)
+    end)
+    return vec2(physical.x / scale, physical.y / scale)
   end
 
   function view.button(id, label, x, y, w, h, tone, enabled)
@@ -151,11 +160,13 @@ function backend.new(ui, vec2, rgbm)
       return value
     end
     api.setCursor(point(x, y))
-    api.setNextItemWidth(w)
+    api.setNextItemWidth(w * scale)
+    -- ASS-184 scales the input frame. CSP's native inputText edits with its
+    -- ImGui font, which has no per-call size like the DirectWrite labels.
     local text = styled({ FrameBg = colors.well, FrameBgHovered = colors.tonal,
       FrameBgActive = colors.tonal, Text = colors.ink, TextDisabled = colors.muted },
       styles, api.pushStyleColor, api.popStyleColor, function()
-      return styled({ FrameRounding = 14, FrameBorderSize = 0, FramePadding = vec2(12, 8) },
+      return styled({ FrameRounding = 14 * scale, FrameBorderSize = 0, FramePadding = vec2(12 * scale, 8 * scale) },
         vars, api.pushStyleVar, api.popStyleVar, function()
         return api.inputText((textFlags.Placeholder and placeholder or "") .. "###" .. id, value, textFlags.Placeholder)
       end)
@@ -168,13 +179,13 @@ function backend.new(ui, vec2, rgbm)
     local saved = origin
     styled({ ScrollbarBg = colors.paper, ScrollbarGrab = colors.tonal, ScrollbarGrabHovered = colors.hover,
       ScrollbarGrabActive = colors.accentSoft }, styles, api.pushStyleColor, api.popStyleColor, function()
-      api.childWindow("OpenShelf/" .. key, vec2(w, h), false, (flags.NoBackground or 0) + (flags.ThinScrollbar or 0),
+      api.childWindow("OpenShelf/" .. key, vec2(w * scale, h * scale), false, (flags.NoBackground or 0) + (flags.ThinScrollbar or 0),
         function()
           origin = api.getCursor()
           local height = draw()
           -- Draw commands don't advance ImGui layout. Reserve the content for native scrolling.
           api.setCursor(point(0, math.max(0, height - 1)))
-          api.dummy(vec2(1, 1))
+          api.dummy(vec2(scale, scale))
         end)
     end)
     origin = saved
@@ -227,7 +238,7 @@ function backend.new(ui, vec2, rgbm)
           roundedTop, roundedBottom = point(x + dx, y + dy), point(x + side - dx, y + side - dy)
         end
       end
-      local drawn, result = pcall(api.drawImageRounded, filename, roundedTop, roundedBottom, nil, nil, nil, 7)
+      local drawn, result = pcall(api.drawImageRounded, filename, roundedTop, roundedBottom, nil, nil, nil, 7 * scale)
       if drawn and result ~= false then return true end
     end
     if api.drawImage then
@@ -247,8 +258,8 @@ function backend.new(ui, vec2, rgbm)
       api.drawLine(point(cx + x1, cy + y1), point(cx + x2, cy + y2), colors.ink)
     end
     if kind == "radar" and api.drawCircle and api.drawLine then
-      api.drawCircle(point(cx, cy), 11, colors.muted, 24)
-      api.drawCircle(point(cx, cy), 6, colors.muted, 20)
+      api.drawCircle(point(cx, cy), 11 * scale, colors.muted, 24)
+      api.drawCircle(point(cx, cy), 6 * scale, colors.muted, 20)
       line(0, 0, 8, -8)
     elseif kind == "flashlight" and api.drawLine then
       view.rect(cx - 3, cy - 1, 6, 12, "ink", 2)
@@ -263,6 +274,7 @@ function backend.new(ui, vec2, rgbm)
 
   function view.notice(message)
     if canDraw and api.getCursor and api.windowSize and (dwrite or api.drawText) then
+      scale = 1
       origin = api.getCursor()
       local size = api.windowSize()
       view.rect(0, 0, size.x, size.y, "paper")

@@ -13,7 +13,7 @@ local functions = {
   io = { "scanZip", "loadFromZip", "load", "save", "createFileDir", "dirExists", "scanDir",
     "deleteFile", "move", "getAttributes" },
   ac = { "uninstallApp", "restartApp", "noticeNewApp", "getPatchVersionCode", "checksumMD5", "checksumSHA256",
-    "getFolder", "isLuaAppRunning", "pauseFilesWatching" },
+    "getFolder", "isLuaAppRunning", "pauseFilesWatching", "getUI", "getSim", "accessAppWindow" },
   ui = {
     "windowSize", "windowHovered", "availableSpace", "setCursor", "rectHovered", "mouseClicked",
     "pushDWriteFont", "popDWriteFont", "measureDWriteText", "dwriteDrawText", "dwriteDrawTextClipped",
@@ -58,8 +58,10 @@ function runtime.isUiFunction(member)
   return isFunction ~= nil and member ~= nil and tonumber(member) == nil
 end
 
-local function isAvailableFunction(group, member)
-  if group == "ui" then return runtime.isUiFunction(member) end
+local function isAvailableFunction(group, member, name)
+  if group == "ui" or (group == "ac" and (name == "getUI" or name == "getSim")) then
+    return runtime.isUiFunction(member)
+  end
   return type(member) == "function"
 end
 
@@ -99,7 +101,7 @@ function runtime.new(environment, options)
     local available, api = {}, {}
     for _, name in ipairs(names) do
       local member = field(namespace, name)
-      available[name] = isAvailableFunction(group, member)
+      available[name] = isAvailableFunction(group, member, name)
       if available[name] then api[name] = member end
     end
     adapter.capabilities[group], adapter[group] = available, api
@@ -127,7 +129,7 @@ function runtime.new(environment, options)
   function adapter.call(group, name, ...)
     local label = tostring(group) .. "." .. tostring(name)
     local fn = field(field(adapter, group), name)
-    if not isAvailableFunction(group, fn) then return nil, label .. " is unavailable" end
+    if not isAvailableFunction(group, fn, name) then return nil, label .. " is unavailable" end
     return callResult(label, pcall(fn, ...))
   end
 

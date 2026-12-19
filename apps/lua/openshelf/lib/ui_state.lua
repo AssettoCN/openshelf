@@ -37,6 +37,7 @@ function model.newState(initial)
     feedback = initial.feedback,
     version = initial.version,
     cspStatus = initial.cspStatus,
+    uiScaleMode = initial.uiScaleMode or "auto",
   }
 end
 
@@ -113,7 +114,7 @@ function model.newActions(state, hooks)
   local actions = { available = {} }
   for _, name in ipairs({
     "install", "startUpdate", "cancelUpdate", "updateAll", "uninstall", "addSource", "setMirrorEnabled",
-    "refresh", "startSelfUpdate", "cancelSelfUpdate",
+    "refresh", "startSelfUpdate", "cancelSelfUpdate", "setUiScaleMode",
   }) do
     actions.available[name] = type(hooks[name]) == "function"
   end
@@ -147,6 +148,10 @@ function model.newActions(state, hooks)
   function actions.setQuery(query) state.query = query end
   function actions.clearQuery() state.query = "" end
   function actions.toggleDiagnostics() state.diagnosticsOpen = not state.diagnosticsOpen end
+
+  function actions.setUiScaleMode(mode)
+    if available.setUiScaleMode then hooks.setUiScaleMode(mode) end
+  end
 
   function actions.install(id)
     local item = model.findItem(state, id)

@@ -4,8 +4,8 @@ local ui = require("lib/ui")
 local backend = require("lib/ui_csp")
 
 local adapter, err = csp.new(_G)
-local app = controller.new(adapter, { initError = err, frameClock = os.preciseClock or os.clock })
-local render = ui.renderer(backend.new(adapter and adapter.ui or {}, vec2, rgbm))
+local app = controller.new(adapter, { initError = err, frameClock = os.preciseClock or os.clock, vec2 = vec2 })
+local render = ui.renderer(backend.new(adapter and adapter.ui or {}, vec2, rgbm, app.requestedUiScale))
 
 function script.windowMain(dt)
   app.start()
