@@ -21,7 +21,8 @@ function transfer.fromBytes(loaded, total)
   if type(loaded) ~= "number" or loaded ~= loaded or type(total) ~= "number" or not (total > 0 and total < math.huge) then
     return nil
   end
-  return 0.15 + 0.47 * math.max(0, math.min(1, loaded / total))
+  local received = math.max(0, math.min(1, loaded / total))
+  return (15 + 55 * received) / 100
 end
 
 function transfer.elapsed(seconds)

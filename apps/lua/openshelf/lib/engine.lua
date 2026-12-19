@@ -157,10 +157,10 @@ function engine.new(adapter, defaults, options)
     if active[op.id] ~= op then return end
     if value.stage == "downloading" and not op.downloadStart and frameClock then op.downloadStart = frameClock() end
     local previous = op.progress
-    -- ASS-184 requires monotonic progress. If SHA-256 rejects a mirror, keep
-    -- the visible milestone until the replacement download also verifies.
+    -- Keep the percentage reached during verification while a replacement
+    -- mirror downloads. The label still describes the current stage.
     if previous and previous.fraction > value.fraction then
-      value.fraction, value.label = previous.fraction, previous.label
+      value.fraction = previous.fraction
     end
     op.progress = value
     publish()

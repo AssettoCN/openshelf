@@ -5,9 +5,10 @@ The 780 × 540 companion uses DirectWrite typography and separates discovery, in
 and network settings. It requires CSP 0.3.1 build 4302 or newer.
 
 Use **设置与镜像 → 界面缩放** to switch between automatic DPI scaling and
-100%, 125%, 150%, 175%, or 200%. Automatic mode uses CSP DPI and render
-resolution. The first launch and each scale change can enlarge an older saved
-window to fit the layout. A narrow or short window reduces the rendered scale
+100%, 125%, 150%, 175%, or 200%. Automatic mode uses CSP DPI and physical render
+resolution. The resize limit uses 85% of a single screen, converted to CSP's
+DPI-adjusted window units. The first launch and each scale change can enlarge
+an older saved window to fit the layout. A narrow or short window reduces the rendered scale
 to keep controls accessible. The companion stores the selection and migration
 marker in its local `ui-settings.json`.
 
@@ -201,7 +202,9 @@ Pass `nil` as `ids` to update every eligible app. Install and update return canc
 functions. Progress includes `stage`, `fraction`, `label` and `cancellable`. File
 commit is synchronous and non-cancellable. Callbacks receive `(result, err, details)`.
 The player sees 15% while a download starts, up to 62% while waiting, 72% at
-verification, 84% at extraction, and 94% during writing and hot reload. A
+verification, 84% at extraction, and 94% during writing and hot reload. Future
+transports that report downloaded bytes can map those events from 15% to 70%.
+A mirror retry shows the download stage while preserving the percentage already reached. A
 successful transfer displays a green 100% bar for one second. Batch updates
 show both the overall progress and the individual package stages.
 Successful transactions include the status, warnings, and network diagnostics. Batch

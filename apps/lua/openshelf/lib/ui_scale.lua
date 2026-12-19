@@ -19,24 +19,31 @@ local function positive(value)
 end
 
 local function readDisplay(ac)
-  if not ac or not ac.getUI then return 1 end
-  local ok, dpi, width, height = pcall(function()
-    local info = ac.getUI()
-    local size = info.windowSize
-    return positive(info.uiScale), size and positive(size.x), size and positive(size.y)
+  if not ac then return 1 end
+  local uiOk, dpi = pcall(function() return positive(ac.getUI().uiScale) end)
+  local simOk, width, height, triple = pcall(function()
+    local sim = ac.getSim()
+    local size = sim.windowSize
+    return size and positive(size.x), size and positive(size.y), sim.isTripleMode
   end)
-  if not ok then return 1 end
+  if not uiOk then dpi = nil end
+  if not simOk then width, height = nil, nil end
+
+  -- ASS-184 uses the render resolution in physical pixels, before CSP UI scaling.
   local resolution = math.max(1, math.min(2, (height or 1080) / 1080))
-  local auto = math.min(2, math.max(dpi or 1, resolution))
-  return math.floor(auto * 4 + 0.5) / 4, width, height
+  local auto = math.floor(math.min(2, math.max(dpi or 1, resolution)) * 4 + 0.5) / 4
+  if not dpi or not width or not height then return auto end
+
+  -- CSP 0.3.x applies UI scale to ImGui window accessors (see the
+  -- 0.3.0-preview110 changelog). Convert the single-screen size to their units.
+  local screenWidth = triple and width / 3 or width
+  return auto, screenWidth / dpi, height / dpi
 end
 
-local function initializeWindow(ac, vec2, width, height, requested)
-  if not ac or not ac.accessAppWindow or not vec2 or not width or not height then return end
-  local simOk, triple = pcall(function() return ac.getSim and ac.getSim().isTripleMode end)
-  if simOk and triple then width = width / 3 end
-  local targetW = math.floor(math.min(scale.width * requested, width * 0.85))
-  local targetH = math.floor(math.min(scale.height * requested, height * 0.85))
+local function initializeWindow(ac, vec2, screenWidth, screenHeight, requested)
+  if not ac or not ac.accessAppWindow or not vec2 or not screenWidth or not screenHeight then return end
+  local targetW = math.floor(math.min(scale.width * requested, screenWidth * 0.85))
+  local targetH = math.floor(math.min(scale.height * requested, screenHeight * 0.85))
   if targetW < 1 or targetH < 1 then return end
   local ok, initialized = pcall(function()
     local window = ac.accessAppWindow(windowId)
@@ -78,13 +85,13 @@ function scale.new(adapter, vec2, onSaveError)
       save()
     end,
     requested = function()
-      local auto, width, height = readDisplay(ac)
+      local auto, screenWidth, screenHeight = readDisplay(ac)
       local mode = settings.uiScaleMode
       local requested = mode == "auto" and auto or mode
       if pending then
         -- Leave the disk marker unset if CSP can't access the window this session.
         pending = false
-        if initializeWindow(ac, vec2, width, height, requested) then
+        if initializeWindow(ac, vec2, screenWidth, screenHeight, requested) then
           settings.scaledWindowInitialized = true
           save()
         end

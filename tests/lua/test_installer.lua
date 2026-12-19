@@ -68,7 +68,11 @@ return {
       region = "CN", enabled = true, mode = "prefix" })
     fake.routes["https://ghfast.top/" .. app.download_url] = { body = string.rep("x", app.size), delay = true }
     fake.routes[app.download_url].delay = true
-    local client = fake.client({ app })
+    local observed = {}
+    local client = fake.client({ app }, { onState = function(state)
+      local progress = state.progress[id]
+      if progress then observed[#observed + 1] = progress end
+    end })
     local result, failure
     client.install(id, function(value, err) result, failure = value, err end)
     t.equal(client.snapshot().progress[id].stage, "downloading")
@@ -76,11 +80,16 @@ return {
     local retry = client.snapshot().progress[id]
     t.equal(retry.stage, "downloading")
     t.equal(retry.fraction, 0.72)
-    t.equal(retry.label, "校验文件（SHA-256）")
+    t.equal(retry.label, "下载安装包")
     t.equal(retry.cancellable, true)
     t.equal(#fake.requests, 2)
     t.equal(fixture.count(fake, "write"), 0)
+    local retryIndex = #observed
     fake.release()
+    local verified = observed[retryIndex + 1]
+    t.equal(verified.stage, "verifying")
+    t.equal(verified.fraction, 0.72)
+    t.equal(verified.label, "校验文件（SHA-256）")
     assert(result, failure)
     t.equal(result.record.sha256, app.whole_sha256)
   end,

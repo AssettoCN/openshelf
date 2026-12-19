@@ -10,8 +10,8 @@ local vec2 = fakeUi.vec2
 local function fixture(width, height, dpi, triple)
   local f = { native = fakeUi.new(780, 540), sizes = {}, reads = 0, writes = 0 }
   local ac = {
-    getUI = function() return { uiScale = dpi, windowSize = vec2(width, height) } end,
-    getSim = function() return { isTripleMode = triple } end,
+    getUI = function() return { uiScale = dpi, windowSize = vec2(width / dpi, height / dpi) } end,
+    getSim = function() return { isTripleMode = triple, windowSize = vec2(width, height) } end,
     accessAppWindow = function(id)
       assert(id == "IMGUI_LUA_openshelf_main")
       f.reads = f.reads + 1
@@ -49,11 +49,13 @@ return {
     for _, row in ipairs({
       { 1920, 1080, 1, false, 1, 780, 540 },
       { 2560, 1440, 1, false, 1.25, 975, 675 },
-      { 1920, 1080, 1.64, false, 1.75, 1365, 918 },
+      { 1920, 1080, 1.64, false, 1.75, 995, 559 },
       { 3840, 2160, 1, false, 2, 1560, 1080 },
-      { 3840, 2160, 2, false, 2, 1560, 1080 },
-      { 5760, 1080, 3, true, 2, 1560, 918 },
-      { 3840, 1080, 2, true, 2, 1088, 918 },
+      { 3840, 2160, 1.25, false, 2, 1560, 1080 },
+      { 3840, 2160, 2, false, 2, 1560, 918 },
+      { 7680, 4320, 3, false, 2, 1560, 1080 },
+      { 5760, 2160, 2, true, 2, 816, 918 },
+      { 3840, 2160, 1.25, true, 2, 870, 1080 },
     }) do
       local f = fixture(unpack(row, 1, 4))
       t.equal(scale.new(f.adapter, vec2).requested(), row[5])
@@ -63,7 +65,10 @@ return {
     end
   end,
   migratesLegacyGeometryOnceAndPersistsManualMode = function(t)
-    local f = fixture(3840, 2160, 2)
+    local f = fixture(3840, 2160, 1.25)
+    local uiSize = f.adapter.ac.getUI().windowSize
+    t.equal(uiSize.x, 3072)
+    t.equal(uiSize.y, 1728)
     f.native.width, f.native.height = 340, 680
     local app = controller.new(f.adapter, { vec2 = vec2 })
     local render = draw(f, app)
@@ -95,6 +100,13 @@ return {
     t.equal(f.reads, 2)
     reloaded.actions.setUiScaleMode(1.1)
     t.equal(reloaded.state.uiScaleMode, 1.5)
+  end,
+  missingRenderResolutionUsesDpiAndSkipsWindowMigration = function(t)
+    local f = fixture(3840, 2160, 1.25)
+    f.adapter.ac.getSim = function() return { isTripleMode = false } end
+    t.equal(scale.new(f.adapter, vec2).requested(), 1.25)
+    t.equal(f.reads, 0)
+    t.equal(f.writes, 0)
   end,
   narrowAndShortWindowsRenderWithoutResizeCapability = function(t)
     for _, width in ipairs({ 340, 680 }) do
