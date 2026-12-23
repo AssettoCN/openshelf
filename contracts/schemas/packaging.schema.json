@@ -2,15 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://acmods.cn/schemas/openshelf/v1/packaging.schema.json",
   "title": "OpenShelf v1 Packaging Contract",
-  "description": "Defines the two allowed v1 packaging modes: release_zip (direct release archive with whole_sha256) and source_zip (exact tag or commit archive stripping exactly one outer directory). Nested subpath slicing is prohibited.",
+  "description": "Defines the release_zip, source_zip, and appshelf_zip packaging modes. Nested subpath slicing is prohibited.",
   "oneOf": [
     { "$ref": "#/$defs/releaseZip" },
-    { "$ref": "#/$defs/sourceZip" }
+    { "$ref": "#/$defs/sourceZip" },
+    { "$ref": "#/$defs/appshelfZip" }
   ],
   "$defs": {
     "packagingKind": {
       "type": "string",
-      "enum": ["release_zip", "source_zip"],
+      "enum": ["release_zip", "source_zip", "appshelf_zip"],
       "description": "Supported v1 archive packaging mode."
     },
     "sha256": {
@@ -23,6 +24,16 @@
       "format": "uri",
       "pattern": "^https://[^\\s]+$",
       "description": "Strict HTTPS URL."
+    },
+    "archiveDownloadUrl": {
+      "type": "string",
+      "pattern": "^https://(?=[^/?]{1,253}(?:[/?]|$))(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:[/?](?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?(?![\\s\\S])",
+      "format": "openshelf-registry-url"
+    },
+    "sourceUrl": {
+      "type": "string",
+      "pattern": "^https://(?:(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})+|\\[[A-Za-z0-9._~!$&'()*+,;=:-]+\\])(?::[0-9]+)?(?:[/?](?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?(?:#(?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?(?![\\s\\S])",
+      "format": "openshelf-source-url"
     },
     "githubRepo": {
       "type": "string",
@@ -117,6 +128,41 @@
           "type": "integer",
           "const": 1,
           "default": 1
+        }
+      }
+    },
+    "appshelfZip": {
+      "type": "object",
+      "description": "CSP AppShelf archive with a platform-verified digest and size. Strip one outer directory into install_target.",
+      "additionalProperties": false,
+      "required": ["packaging", "download_url", "whole_sha256", "size", "strip_outer_dirs"],
+      "properties": {
+        "packaging": {
+          "const": "appshelf_zip"
+        },
+        "repo": {
+          "$ref": "#/$defs/githubRepo"
+        },
+        "tag": {
+          "$ref": "#/$defs/gitTag"
+        },
+        "commit": {
+          "$ref": "#/$defs/gitCommit"
+        },
+        "download_url": {
+          "$ref": "#/$defs/archiveDownloadUrl"
+        },
+        "whole_sha256": {
+          "$ref": "#/$defs/sha256",
+          "maxLength": 64
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "strip_outer_dirs": {
+          "type": "integer",
+          "const": 1
         }
       }
     }

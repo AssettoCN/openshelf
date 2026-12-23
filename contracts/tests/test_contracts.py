@@ -334,6 +334,141 @@ def test_index_1_2_0_example_with_zero_counts(schema_bundle, index_v1_2):
     assert validate.validate_index_semantics(index_v1_2) == []
 
 
+@pytest.fixture
+def index_v1_3():
+    return validate.load_json(CONTRACTS_DIR / "examples" / "index-1.3.0.json")
+
+
+@pytest.mark.parametrize("version", ["1.3.0", "1.10.0"])
+def test_index_accepts_appshelf_without_repo(schema_bundle, index_v1_3, version):
+    index_v1_3["$meta"]["schemaVersion"] = version
+    app = index_v1_3["apps"][0]
+    assert "repo" not in app
+    assert app["source"] == "csp_appshelf"
+    assert app["min_csp_build"] == 3245
+    assert validate.validate_against_schema(index_v1_3, "index.schema.json", *schema_bundle) == []
+    assert validate.validate_index_semantics(index_v1_3) == []
+
+
+def test_appshelf_fixture_without_hash_fails(schema_bundle):
+    payload = validate.load_json(FIXTURES_DIR / "index-1.3.0-appshelf-missing-sha256.json")
+    assert any("whole_sha256" in error for error in
+               validate.validate_against_schema(payload, "index.schema.json", *schema_bundle))
+    assert any("whole_sha256" in error for error in validate.validate_index_semantics(payload))
+
+
+@pytest.mark.parametrize("field", ["whole_sha256", "size", "download_url", "strip_outer_dirs"])
+def test_appshelf_requires_integrity_and_extraction_fields(schema_bundle, index_v1_3, field):
+    packaging = validate.load_json(CONTRACTS_DIR / "examples" / "packaging-appshelf-zip.json")
+    del packaging[field]
+    del index_v1_3["apps"][0][field]
+    assert validate.validate_against_schema(packaging, "packaging.schema.json", *schema_bundle)
+    assert any(field in error for error in validate.validate_against_schema(index_v1_3, "index.schema.json", *schema_bundle))
+    assert any(field in error for error in validate.validate_index_semantics(index_v1_3))
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("download_url", "http://acstuff.club/app.zip"),
+    ("download_url", "https:///app.zip"),
+    ("download_url", "https://acstuff.club/app.zip\n"),
+    ("whole_sha256", "A" * 64),
+    ("whole_sha256", "a" * 64 + "\n"),
+    ("size", 0),
+    ("size", True),
+    ("strip_outer_dirs", 0),
+    ("strip_outer_dirs", 2),
+    ("strip_outer_dirs", True),
+])
+def test_appshelf_requires_valid_integrity_and_extraction_fields(schema_bundle, index_v1_3, field, value):
+    packaging = validate.load_json(CONTRACTS_DIR / "examples" / "packaging-appshelf-zip.json")
+    packaging[field] = index_v1_3["apps"][0][field] = value
+    assert validate.validate_against_schema(packaging, "packaging.schema.json", *schema_bundle)
+    assert any(field in error for error in validate.validate_against_schema(index_v1_3, "index.schema.json", *schema_bundle))
+
+
+@pytest.mark.parametrize(("source", "packaging", "repo", "valid"), [
+    ("csp_appshelf", "appshelf_zip", None, True),
+    ("csp_appshelf", "appshelf_zip", "owner/repo", True),
+    ("csp_appshelf", "appshelf_zip", "", False),
+    ("csp_appshelf", "release_zip", None, False),
+    ("csp_appshelf", "source_zip", None, False),
+    ("github", "appshelf_zip", None, False),
+    ("github", "appshelf_zip", "", False),
+    ("github", "appshelf_zip", "owner/repo", True),
+    (None, "appshelf_zip", None, False),
+    (None, "release_zip", None, False),
+    (None, "release_zip", "owner/repo", True),
+])
+def test_index_repo_required_except_for_direct_appshelf(schema_bundle, index_v1_3, source, packaging, repo, valid):
+    app = index_v1_3["apps"][0]
+    app["packaging"] = packaging
+    if packaging != "appshelf_zip":
+        del app["strip_outer_dirs"]
+    if packaging == "source_zip":
+        app["tag"] = "v0.9.0"
+    if source is None:
+        del app["source"]
+    else:
+        app["source"] = source
+    if repo is not None:
+        app["repo"] = repo
+    schema_errors = validate.validate_against_schema(index_v1_3, "index.schema.json", *schema_bundle)
+    semantic_errors = validate.validate_index_semantics(index_v1_3)
+    if valid:
+        assert schema_errors == semantic_errors == []
+    else:
+        assert any("repo" in error for error in schema_errors)
+        assert any(".repo:" in error for error in semantic_errors)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("source", "other"),
+    ("source_url", "http://acstuff.club/app"),
+    ("source_url", "https://#upstream"),
+    ("min_csp_build", -1),
+    ("min_csp_build", 1.5),
+    ("min_csp_build", True),
+])
+def test_index_rejects_invalid_1_3_metadata(schema_bundle, index_v1_3, field, value):
+    index_v1_3["apps"][0][field] = value
+    assert any(field in error for error in validate.validate_against_schema(index_v1_3, "index.schema.json", *schema_bundle))
+
+
+@pytest.mark.parametrize("case", validate.load_json(FIXTURES_DIR / "index-1.3.0-url-cases.json"))
+def test_index_1_3_urls_match_companion(schema_bundle, index_v1_3, case):
+    packaging = validate.load_json(CONTRACTS_DIR / "examples" / "packaging-appshelf-zip.json")
+    packaging["download_url"] = case["url"]
+    packaging_errors = validate.validate_against_schema(packaging, "packaging.schema.json", *schema_bundle)
+    assert (not packaging_errors) == case["download"]
+
+    for kind in ("download", "source"):
+        payload = copy.deepcopy(index_v1_3)
+        payload["apps"][0][f"{kind}_url"] = case["url"]
+        schema_errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+        semantic_errors = validate.validate_index_semantics(payload)
+        assert (not schema_errors) == case[kind]
+        assert (not semantic_errors) == case[kind]
+
+
+@pytest.mark.parametrize("version", ["1.0.9", "1.1.9", "1.2.9"])
+@pytest.mark.parametrize(("field", "value"), [
+    ("source", "github"),
+    ("source_url", "https://acstuff.club/app"),
+    ("min_csp_build", 0),
+    ("strip_outer_dirs", 1),
+    ("packaging", "appshelf_zip"),
+])
+def test_index_rejects_each_1_3_addition_in_older_catalogs(
+    schema_bundle, index_without_self_update, version, field, value
+):
+    payload = index_without_self_update
+    payload["$meta"]["schemaVersion"] = version
+    payload["apps"][0][field] = value
+    assert any("@ $meta.schemaVersion:" in error for error in
+               validate.validate_against_schema(payload, "index.schema.json", *schema_bundle))
+    assert any("schemaVersion >= 1.3.0" in error for error in validate.validate_index_semantics(payload))
+
+
 @pytest.mark.parametrize("schema_version", ["1.2.0", "1.10.0"])
 @pytest.mark.parametrize(
     "fields",

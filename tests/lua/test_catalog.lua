@@ -30,6 +30,63 @@ return {
     t.reject("count", index.decode('{"$meta":{"schemaVersion":"1.0.0","source":"https://a.example","generatedAt":"2026-01-01T00:00:00Z","phase":1,"count":1},"apps":[]}'))
   end,
 
+  appshelfMetadataIsAdditiveAndRepoIsConditional = function(t)
+    local legacy = assert(index.decode(t.read("contracts/examples/index-1.2.0.json")))
+    local direct = assert(index.decode(t.read("contracts/examples/index-1.3.0.json")))
+    local old, app = legacy.apps[1], direct.apps[1]
+    t.equal(old.packaging, "source_zip")
+    t.equal(old.source, nil)
+    assert(old.repo)
+    t.equal(app.packaging, "appshelf_zip")
+    t.equal(app.repo, nil)
+    t.equal(app.source, "csp_appshelf")
+    t.equal(app.source_url, "https://acstuff.club/app/sample-appshelf")
+    t.equal(app.min_csp_build, 3245)
+    t.equal(app.strip_outer_dirs, 1)
+    local function decode(data)
+      return index.decode(assert(json.encode(data)))
+    end
+    direct["$meta"].schemaVersion = "1.10.0"
+    assert(decode(direct))
+    for _, field in ipairs({ "source", "source_url", "min_csp_build", "strip_outer_dirs", "packaging" }) do
+      local original = old[field]
+      old[field] = app[field]
+      t.reject("schemaVersion 1.3.0", decode(legacy))
+      old[field] = original
+    end
+    for _, case in ipairs({
+      { "repo", "" }, { "source", "github", "repo" }, { "source", nil, "repo" },
+      { "packaging", "release_zip", "repo" }, { "source", "other" },
+      { "source_url", "http://acstuff.club/app" }, { "min_csp_build", -1 }, { "min_csp_build", 0.5 },
+      { "strip_outer_dirs", 2 }, { "strip_outer_dirs", nil }, { "download_url", "http://acstuff.club/app.zip" },
+      { "whole_sha256", nil }, { "size", nil },
+    }) do
+      local field, original = case[1], app[case[1]]
+      app[field] = case[2]
+      t.reject("invalid " .. (case[3] or field), decode(direct))
+      app[field] = original
+    end
+    app.source, app.repo = "github", "owner/example"
+    app.source_url, app.min_csp_build = nil, 0
+    t.equal(assert(decode(direct)).apps[1].min_csp_build, 0)
+    t.reject("invalid whole_sha256", index.decode(t.read("contracts/tests/fixtures/index-1.3.0-appshelf-missing-sha256.json")))
+  end,
+
+  appshelfUrlsMatchContractValidation = function(t)
+    local body = t.read("contracts/examples/index-1.3.0.json")
+    local cases = assert(json.decode(t.read("contracts/tests/fixtures/index-1.3.0-url-cases.json")))
+    for _, case in ipairs(cases) do
+      for _, kind in ipairs({ "download", "source" }) do
+        local payload = assert(json.decode(body))
+        local field = kind .. "_url"
+        payload.apps[1][field] = case.url
+        local parsed, err = index.decode(assert(json.encode(payload)))
+        if case[kind] then assert(parsed, case.url .. ": " .. tostring(err))
+        else t.reject("invalid " .. field, parsed, err) end
+      end
+    end
+  end,
+
   versionGatesIndependentIconFields = function(t)
     local source = fixture.source("primary", 1)
     local app = fixture.app("example")

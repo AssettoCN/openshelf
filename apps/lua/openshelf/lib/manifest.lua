@@ -53,8 +53,9 @@ local function inspectRecord(id, app, owners)
   if not sourceLength or sourceLength < 1 or sourceLength > 128 then
     return nil, name .. ".source must have 1 to 128 characters"
   end
-  if app.packaging ~= nil and app.packaging ~= "source_zip" and app.packaging ~= "release_zip" then
-    return nil, name .. ".packaging must be source_zip or release_zip"
+  if app.packaging ~= nil and app.packaging ~= "source_zip" and app.packaging ~= "release_zip"
+    and app.packaging ~= "appshelf_zip" then
+    return nil, name .. ".packaging is unsupported"
   end
   if app.installTarget ~= nil then
     local target = path.normalize(app.installTarget)

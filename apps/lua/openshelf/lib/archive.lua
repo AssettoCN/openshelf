@@ -6,6 +6,15 @@ local semver = require("lib/semver")
 
 local archive = {}
 local MiB = 1024 * 1024
+local packagingKinds = { release_zip = true, source_zip = true, appshelf_zip = true }
+
+local function validatePackaging(app)
+  if not packagingKinds[app.packaging] then return nil, "invalid packaging" end
+  if app.packaging == "appshelf_zip" and app.strip_outer_dirs ~= 1 then
+    return nil, "appshelf_zip requires strip_outer_dirs = 1"
+  end
+  return true
+end
 
 function archive.target(value)
   if type(value) ~= "string" or path.normalize(value) ~= value then return nil end
@@ -20,9 +29,10 @@ function archive.verify(adapter, app, body, limits, checkpoint)
     return nil, "archive size mismatch"
   end
   if #body > (limits.archiveBytes or 128 * MiB) then return nil, "archive exceeds compressed size limit" end
-  if app.packaging ~= "release_zip" and app.packaging ~= "source_zip" then return nil, "invalid packaging" end
+  local ok, err = validatePackaging(app)
+  if not ok then return nil, err end
   local expected = app.whole_sha256
-  if (expected ~= nil or app.packaging == "release_zip") and not schema.hex(expected, 64) then
+  if (expected ~= nil or app.packaging ~= "source_zip") and not schema.hex(expected, 64) then
     return nil, "invalid or missing whole_sha256"
   end
   if checkpoint then checkpoint() end
@@ -76,8 +86,8 @@ local function destination(app, normalized, directory, root)
   end
   local outer, inner = normalized:match("^([^/]+)/(.+)$")
   outer = outer or normalized
-  if root and root ~= outer then return nil, "source archive has multiple outer directories" end
-  if not inner and not directory then return nil, "source archive contains a root file" end
+  if root and root ~= outer then return nil, "archive has multiple outer directories" end
+  if not inner and not directory then return nil, "archive contains a root file" end
   return inner and (app.install_target .. "/" .. inner) or app.install_target, nil, outer
 end
 
@@ -85,11 +95,13 @@ end
 function archive.prepare(fs, app, body, limits, checkpoint)
   limits = limits or {}
   if not archive.target(app.install_target) then return nil, "invalid install_target" end
-  if app.packaging ~= "release_zip" and app.packaging ~= "source_zip" then return nil, "invalid packaging" end
+  local ok, err = validatePackaging(app)
+  if not ok then return nil, err end
   if type(body) ~= "string" or #body == 0 then return nil, "empty archive body" end
   if #body > (limits.archiveBytes or 128 * MiB) then return nil, "archive exceeds compressed size limit" end
   if checkpoint then checkpoint() end
-  local entries, err = zipCall(fs, "scanZip", body)
+  local entries
+  entries, err = zipCall(fs, "scanZip", body)
   if err then return nil, err end
   local count = json.arrayLength(entries)
   if not count or count == 0 then return nil, "empty or malformed ZIP directory" end
@@ -166,10 +178,17 @@ local function manifestFields(ini)
   return fields
 end
 
-function archive.manifestVersion(ini)
+function archive.manifestVersion(ini, allowShortVersion)
   local fields = manifestFields(ini)
-  if fields and not fields.duplicateVersion and semver.parse(fields.version) then return fields.version end
-  return nil
+  if not fields or fields.duplicateVersion or not fields.version then return nil end
+  local version = fields.version
+  if semver.parse(version) then return version end
+  if not allowShortVersion then return nil end
+  local major, minor = version:match("^([0-9]+)%.([0-9]+)$")
+  if not major then return nil end
+  major = major:match("[1-9][0-9]*$") or "0"
+  minor = minor:match("[1-9][0-9]*$") or "0"
+  return major .. "." .. minor .. ".0"
 end
 
 local function compileEntry(source, filename)

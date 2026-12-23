@@ -1,6 +1,6 @@
 # OpenShelf Contract v1 (Normative Specification)
 
-- **Status:** Normative (`schemaVersion: 1.1.0`)
+- **Status:** Normative (`schemaVersion: 1.3.0`)
 - **Single Source of Truth:** [`contracts/`](../contracts/)
 - **Rollout Phase:** Phase 1 (`lua_app` only)
 - **Live Catalog API:** `https://openshelf.acmods.cn/api/v1/index.json`
@@ -19,9 +19,8 @@ This document defines the public OpenShelf v1 contract shared by the ACMods plat
 
 ## 1. Core Architectural Invariants
 
-1. **One App = One Packaging Unit:** Every catalog entry corresponds to either:
-   - **One independent GitHub repository** (`source_zip`), OR
-   - **One standard Release `.zip` archive** (`release_zip`).
+1. **One App = One Packaging Unit.** Every catalog entry corresponds to one independent GitHub repository
+   (`source_zip`), one standard release archive (`release_zip`), or one CSP AppShelf archive (`appshelf_zip`).
 2. **No Nested Subpath Extraction:** OpenShelf v1 completely removes nested subpath slicing from schemas, installers, docs, and tests. Archives are never sliced by arbitrary inner directory paths.
 3. **API-Served Catalog (No Git Catalog Repo):** The legacy `openshelf-index` Git catalog repository is retired. Live catalog payloads are served over HTTPS by the platform API.
 4. **Zero `api.github.com` Traffic from the Companion:** The in-game Lua companion MUST NEVER issue requests to `api.github.com` (avoiding unauthenticated 60 req/hr rate limits and CN connectivity failures). All metadata comes from the platform API; archives come through ordered mirrors or direct release/archive links.
@@ -31,7 +30,7 @@ This document defines the public OpenShelf v1 contract shared by the ACMods plat
 
 ## 2. Packaging Modes (`packaging.schema.json`)
 
-Every app entry MUST declare `packaging` as either `release_zip` or `source_zip`:
+Every app entry MUST declare `packaging` as `release_zip`, `source_zip`, or `appshelf_zip`. Catalogs before 1.3.0 support the first two modes.
 
 ### 2.1 `release_zip`
 
@@ -46,9 +45,13 @@ Every app entry MUST declare `packaging` as either `release_zip` or `source_zip`
 - **Extraction:** Installer MUST strip **exactly one** outer top-level directory (`strip_outer_dirs: 1`), aligned with AstrBot `zip_updater.py` archive extraction semantics, and place the resulting contents into `install_target`.
 - **Integrity:** `size` is required; `whole_sha256` is strongly recommended and validated as 64-hex whenever present.
 
-### 2.3 Packaged App Icon
+### 2.3 `appshelf_zip`
 
-Authors place `icon.png` in the app installation root. For `release_zip` this is `<install_target>/icon.png`. For `source_zip` it is `icon.png` at the archive root after stripping one outer directory. If `icon.png` is absent, the scanner may look for `logo.png`.
+An AppShelf archive requires an HTTPS `download_url`, a platform-verified whole-archive `whole_sha256`, and the exact compressed `size` in bytes. The packaging descriptor and catalog entry MUST specify `strip_outer_dirs: 1`. The installer verifies the digest and size before extraction and maps `<id>/manifest.ini` to `<install_target>/manifest.ini` by stripping the single outer directory.
+
+### 2.4 Packaged App Icon
+
+Authors place `icon.png` in the app installation root. For `release_zip` this is `<install_target>/icon.png`. For `source_zip` and `appshelf_zip` it is `icon.png` at the archive root after stripping one outer directory. If `icon.png` is absent, the scanner may look for `logo.png`.
 
 The image MUST be a square PNG from 64 × 64 to 512 × 512 pixels and at most 256 KB. The recommended size is 256 × 256 pixels. Missing icons do not block review or installation.
 
@@ -74,7 +77,11 @@ Top-level object with `$meta` and `apps[]`:
   - `min_version` *(SemVer 2.0.0, optional)*: Minimum installed companion version eligible for automatic self-update.
   - `published_at` *(RFC 3339 UTC timestamp, optional)*: Publication timestamp of the self-update package.
   - **Lock & rollback semantics:** Before staging an update, the companion MUST acquire a local update lock to prevent concurrent self-update writes. After downloading over HTTPS and verifying both `size` and `whole_sha256`, the companion stages the update and retains a backup of the previous installation so that any verification, extraction, or swap failure rolls back cleanly to the prior working files and releases the lock.
-- **`apps[]`**: Array of entries with globally unique `id`, `name`, `version` (SemVer 2.0.0), `type` (Phase 1: `lua_app`), `install_target`, `packaging` (`release_zip` | `source_zip`), `repo` (`owner/repo`), `tag`/`commit`, `download_url` (HTTPS), `whole_sha256` (64-hex), `size` (bytes), `license` (SPDX), and `security` (`status`: `pass` | `warn` | `deny`, `rules_version`, `reviewed_at`, optional `findings`).
+- **`apps[]`**: Array of entries with globally unique `id`, `name`, `version` (SemVer 2.0.0), `type` (Phase 1: `lua_app`), `install_target`, `packaging` (see [packaging modes](#2-packaging-modes-packagingschemajson)), `repo` (`owner/repo`, conditional), `tag`/`commit`, `download_url` (HTTPS), `whole_sha256` (64-hex), `size` (bytes), `license` (SPDX), and `security` (`status`: `pass` | `warn` | `deny`, `rules_version`, `reviewed_at`, optional `findings`).
+
+#### App provenance
+
+Catalog 1.3.0 adds three optional fields. `source` accepts `github` or `csp_appshelf` and defaults to `github`. `source_url` is the upstream HTTPS details page or homepage. `min_csp_build` is a nonnegative integer such as `3245` for the minimum CSP build. A catalog entry can omit `repo` only when `source` is `csp_appshelf` and `packaging` is `appshelf_zip`. When present, `repo` is a GitHub `owner/repo` identifier.
 
 #### Self-update rollout
 
@@ -105,7 +112,7 @@ Lightweight polling endpoint so the companion checks for catalog updates without
 
 ### 3.3 Download Mirrors (`mirrors.json` — `mirrors.schema.json`)
 
-Ordered CN-first fallback chain for fetching GitHub release and source archives:
+Ordered CN-first fallback chain for fetching GitHub release and source archives. The companion fetches archives on other allowlisted hosts directly, without using the mirror circuit breaker.
 
 1. **GHFast** (`region: "CN"`, `priority: 10`)
 2. **GH-Proxy.com** (`region: "CN"`, `priority: 20`)

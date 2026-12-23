@@ -1,0 +1,15 @@
+[
+  { "url": "https://acstuff.club/app%", "download": false, "source": false },
+  { "url": "https://acstuff.club/app%2", "download": false, "source": false },
+  { "url": "https://acstuff.club/app?q=%ZZ", "download": false, "source": false },
+  { "url": "https://acstuff.club/app%2F?q=%E5", "download": true, "source": true },
+  { "url": "https://user@acstuff.club/app", "download": false, "source": false },
+  { "url": "https://acstuff.club:8443/app#details%20page", "download": false, "source": true },
+  { "url": "https://acstuff.club/app#bad#fragment", "download": false, "source": false },
+  { "url": "https://acstuff.club./app", "download": false, "source": true },
+  { "url": "https://acstuff.club/app?url=api%2egithub.com", "download": false, "source": true },
+  { "url": "https://acstuff.club/app?q=%2525252520", "download": false, "source": true },
+  { "url": "https://[2001:db8::1]:8443/app", "download": false, "source": true },
+  { "url": "https://[2001:::1]/app", "download": false, "source": false },
+  { "url": "https://[V1.custom]/app", "download": false, "source": true }
+]

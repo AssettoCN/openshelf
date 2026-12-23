@@ -62,6 +62,11 @@ installed list comes from the local manifest. Custom market sources and mirror t
 apply for the current companion session.
 Catalog 1.2.0 can include an independent category, GitHub stars, and OpenShelf install
 counts. The detail page shows the catalog summary and facts from the same index.
+Catalog 1.3.0 supports direct CSP AppShelf archives. The companion checks their exact
+byte size and SHA-256 before stripping one outer directory into the installation
+target. For managed AppShelf apps, the version in the local `manifest.ini` is used
+for update checks when it can be read. Versions such as `0.09` and `1.0` compare as
+`0.9.0` and `1.0.0`.
 
 Use `runtime.new(environment)` with CSP globals at the app entry or fake namespaces in tests.
 `adapter.capabilities` reports available APIs and `adapter.call("web", "get", ...)` wraps
@@ -139,6 +144,8 @@ its failure count. An invalid payload counts as a failure and the next mirror is
 The default circuit opens after two failures
 and cools down for 300 seconds using the injected `clock.now()` in seconds.
 The jsDelivr rule handles raw GitHub content pinned to a full commit SHA.
+Other allowlisted archive hosts, including `acstuff.club`, are contacted directly
+and retries are independent of the mirror circuit breaker.
 
 ### Redirect policy
 
@@ -225,7 +232,9 @@ overwriting unowned files, writes the app descriptor after
 the payload, then atomically writes the installed manifest. It uses the native directory
 uninstaller only after checking that the directory contains declared files and their
 parents. Otherwise it removes the declared files individually. Successful installs
-notify CSP through `ac.noticeNewApp(id)` when available.
+notify CSP through `ac.noticeNewApp(id)` when available. For AppShelf packages, CSP
+receives the installation folder name for notification and native uninstall.
+[CSP AppShelf implementation](https://github.com/ac-custom-shaders-patch/acc-lua-internal/blob/main/included-apps/AppShelf/utils.lua)
 
 Use `client.isProtected(appOrId)` for the companion, `client.selfUpdateOffer()` for its
 eligibility, and `client.selfUpdate(done)` to apply a selected update. The default

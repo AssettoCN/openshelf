@@ -14,7 +14,8 @@ local updateFields = { enabled = true, version = true, download_url = true, whol
 local appFields = { id = true, name = true, summary = true, author = true, version = true, type = true,
   install_target = true, packaging = true, repo = true, tag = true, commit = true, download_url = true,
   whole_sha256 = true, size = true, license = true, homepage = true, tags = true, security = true,
-  icon_url = true, icon_sha256 = true, category = true, github_stars = true, downloads = true }
+  icon_url = true, icon_sha256 = true, category = true, github_stars = true, downloads = true,
+  source = true, source_url = true, min_csp_build = true, strip_outer_dirs = true }
 local securityFields = { status = true, rules_version = true, reviewed_at = true, findings = true }
 local securityStatuses = { pass = true, warn = true, deny = true }
 local severities = { DENY = true, WARN = true }
@@ -107,13 +108,19 @@ function index.validateApp(app)
   if app.category ~= nil and not index.validCategory(app.category) then return nil, "invalid category" end
   if app.github_stars ~= nil and not schema.integer(app.github_stars, 0) then return nil, "invalid github_stars" end
   if app.downloads ~= nil and not schema.integer(app.downloads, 0) then return nil, "invalid downloads" end
+  if app.source ~= nil and app.source ~= "github" and app.source ~= "csp_appshelf" then return nil, "invalid source" end
+  if app.source_url ~= nil and not schema.httpsUrl(app.source_url) then return nil, "invalid source_url" end
+  if app.min_csp_build ~= nil and not schema.integer(app.min_csp_build, 0) then return nil, "invalid min_csp_build" end
   if not validLicense(app.license) then return nil, "invalid license" end
   if not schema.integer(app.size, 1) then return nil, "invalid size" end
 
   local target = path.normalize(app.install_target)
   local folder = target and target:match("^apps/lua/([A-Za-z0-9][A-Za-z0-9._-]*)$")
   if target ~= app.install_target or not folder or #folder > 64 then return nil, "invalid install_target" end
-  if type(app.repo) ~= "string" or not app.repo:match("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") then
+  local appshelf = app.packaging == "appshelf_zip"
+  local optionalRepo = appshelf and app.source == "csp_appshelf"
+  if (not optionalRepo or app.repo ~= nil)
+    and (type(app.repo) ~= "string" or not app.repo:match("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) then
     return nil, "invalid repo"
   end
   local downloadHost, downloadPath = registry.host(app.download_url)
@@ -122,15 +129,18 @@ function index.validateApp(app)
     return nil, "invalid tag"
   end
   if app.commit ~= nil and not schema.hex(app.commit, 40) then return nil, "invalid commit" end
-  if (app.whole_sha256 ~= nil or app.packaging == "release_zip") and not schema.hex(app.whole_sha256, 64) then
+  if (app.whole_sha256 ~= nil or app.packaging == "release_zip" or appshelf) and not schema.hex(app.whole_sha256, 64) then
     return nil, "invalid whole_sha256"
+  end
+  if (appshelf and app.strip_outer_dirs ~= 1) or (not appshelf and app.strip_outer_dirs ~= nil) then
+    return nil, "invalid strip_outer_dirs"
   end
   if app.packaging == "source_zip" then
     if not app.tag and not app.commit then return nil, "source_zip requires a tag or commit" end
     if not pinnedArchive(app, downloadHost, downloadPath) then
       return nil, "source_zip download_url must pin the declared GitHub repo and tag or commit"
     end
-  elseif app.packaging ~= "release_zip" then
+  elseif app.packaging ~= "release_zip" and not appshelf then
     return nil, "invalid packaging"
   end
 
@@ -185,6 +195,11 @@ function index.decode(bytes)
     if (version.minor == "0" or version.minor == "1")
       and (app.category ~= nil or app.github_stars ~= nil or app.downloads ~= nil) then
       return nil, "apps[" .. i .. "]: category and statistics require index schemaVersion 1.2.0 or newer"
+    end
+    if (version.minor == "0" or version.minor == "1" or version.minor == "2")
+      and (app.source ~= nil or app.source_url ~= nil or app.min_csp_build ~= nil
+        or app.strip_outer_dirs ~= nil or app.packaging == "appshelf_zip") then
+      return nil, "apps[" .. i .. "]: AppShelf fields and packaging require index schemaVersion 1.3.0 or newer"
     end
     local ok, appError = index.validateApp(app)
     if not ok then return nil, "apps[" .. i .. "]: " .. appError end
