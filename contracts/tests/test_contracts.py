@@ -434,6 +434,22 @@ def test_index_rejects_invalid_1_3_metadata(schema_bundle, index_v1_3, field, va
     assert any(field in error for error in validate.validate_against_schema(index_v1_3, "index.schema.json", *schema_bundle))
 
 
+@pytest.mark.parametrize("case", validate.load_json(FIXTURES_DIR / "index-1.3.0-url-cases.json"))
+def test_index_1_3_urls_match_companion(schema_bundle, index_v1_3, case):
+    packaging = validate.load_json(CONTRACTS_DIR / "examples" / "packaging-appshelf-zip.json")
+    packaging["download_url"] = case["url"]
+    packaging_errors = validate.validate_against_schema(packaging, "packaging.schema.json", *schema_bundle)
+    assert (not packaging_errors) == case["download"]
+
+    for kind in ("download", "source"):
+        payload = copy.deepcopy(index_v1_3)
+        payload["apps"][0][f"{kind}_url"] = case["url"]
+        schema_errors = validate.validate_against_schema(payload, "index.schema.json", *schema_bundle)
+        semantic_errors = validate.validate_index_semantics(payload)
+        assert (not schema_errors) == case[kind]
+        assert (not semantic_errors) == case[kind]
+
+
 @pytest.mark.parametrize("version", ["1.0.9", "1.1.9", "1.2.9"])
 @pytest.mark.parametrize(("field", "value"), [
     ("source", "github"),

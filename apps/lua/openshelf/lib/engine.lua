@@ -31,10 +31,15 @@ local function updateEligible(app, old)
   if old and app._sourceId ~= old.source then
     return nil, "installed app updates require its original source"
   end
-  if not old or semver.isNewer(app.version, old.version) ~= true then
-    return nil, "no newer installed-app update is available"
+  local order = old and semver.compare(app.version, old.version)
+  local appshelf = old and old.packaging == "appshelf_zip" and app.packaging == "appshelf_zip"
+  -- The digest identifies the installed archive even when its manifest version
+  -- differs from the catalog or the source republishes the same version.
+  if order and (order > 0 or (appshelf and order == 0))
+    and (not appshelf or old.sha256 ~= app.whole_sha256) then
+    return true
   end
-  return true
+  return nil, "no newer installed-app update is available"
 end
 
 function engine.new(adapter, defaults, options)

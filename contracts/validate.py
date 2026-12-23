@@ -15,6 +15,7 @@ import json
 import re
 import sys
 from datetime import datetime
+from ipaddress import AddressValueError, IPv6Address
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_to_bytes, urlparse
@@ -41,10 +42,17 @@ SEMVER_RE = re.compile(
 )
 INDEX_SCHEMA_VERSION_RE = re.compile(r"1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-ICON_URL_RE = re.compile(
+REGISTRY_URL_RE = re.compile(
     r"https://(?P<host>[^/?]{1,253})(?:[/?](?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?"
 )
 DNS_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+URL_SUFFIX = r"(?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*"
+SOURCE_URL_RE = re.compile(
+    r"https://(?:(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})+"
+    r"|\[(?P<literal>[A-Za-z0-9._~!$&'()*+,;=:-]+)\])(?::[0-9]+)?"
+    rf"(?:[/?]{URL_SUFFIX})?(?:#{URL_SUFFIX})?"
+)
+IP_FUTURE_RE = re.compile(r"[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+")
 PERCENT_ESCAPE_RE = re.compile(rb"%[0-9A-Fa-f]{2}")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 MD5_RE = re.compile(r"^[a-f0-9]{32}$")
@@ -55,10 +63,10 @@ RFC3339_RE = re.compile(
 SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules"})
 
 
-def _icon_url_error(url: object) -> str | None:
+def _registry_url_error(url: object) -> str | None:
     if not isinstance(url, str):
         return "expected an HTTPS URL"
-    match = ICON_URL_RE.fullmatch(url)
+    match = REGISTRY_URL_RE.fullmatch(url)
     if not match:
         return "expected an HTTPS URL with valid characters and percent escapes"
     labels = match["host"].split(".")
@@ -78,6 +86,20 @@ def _icon_url_error(url: object) -> str | None:
         return "disallowed hostname api.github.com in URL"
     if PERCENT_ESCAPE_RE.search(encoded):
         return "URL remains percent-encoded after four decoding passes"
+    return None
+
+
+def _source_url_error(url: object) -> str | None:
+    # Match schema.httpsUrl, which checks link syntax without applying transport policy.
+    match = SOURCE_URL_RE.fullmatch(url) if isinstance(url, str) else None
+    if not match:
+        return "expected an HTTPS URL with valid characters and percent escapes"
+    literal = match["literal"]
+    if literal and not IP_FUTURE_RE.fullmatch(literal):
+        try:
+            IPv6Address(literal)
+        except AddressValueError:
+            return "expected a valid IPv6 address or IPvFuture literal"
     return None
 
 
@@ -103,8 +125,13 @@ def build_format_checker() -> FormatChecker:
         return bool(parsed.scheme and parsed.netloc)
 
     @checker.checks("openshelf-icon-url")
-    def _check_icon_url(value: object) -> bool:
-        return not isinstance(value, str) or _icon_url_error(value) is None
+    @checker.checks("openshelf-registry-url")
+    def _check_registry_url(value: object) -> bool:
+        return not isinstance(value, str) or _registry_url_error(value) is None
+
+    @checker.checks("openshelf-source-url")
+    def _check_source_url(value: object) -> bool:
+        return not isinstance(value, str) or _source_url_error(value) is None
 
     return checker
 
@@ -273,8 +300,17 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
                 errors.append(f"{prefix}.strip_outer_dirs: appshelf_zip requires exactly one outer directory")
 
         download_url = app.get("download_url", "")
-        if isinstance(download_url, str):
+        if appshelf:
+            download_error = _registry_url_error(download_url)
+            if download_error:
+                errors.append(f"{prefix}.download_url: {download_error}")
+        elif isinstance(download_url, str):
             errors.extend(_check_https_url(download_url, f"{prefix}.download_url"))
+
+        if "source_url" in app:
+            source_error = _source_url_error(app["source_url"])
+            if source_error:
+                errors.append(f"{prefix}.source_url: {source_error}")
 
         if "homepage" in app and isinstance(app["homepage"], str):
             errors.extend(_check_https_url(app["homepage"], f"{prefix}.homepage"))
@@ -282,7 +318,7 @@ def validate_index_semantics(index_data: dict[str, Any], *, phase1_only: bool = 
         if not supports_v1_1_fields and ("icon_url" in app or "icon_sha256" in app):
             errors.append(f"{prefix}: icon fields require $meta.schemaVersion >= 1.1.0 within v1")
         if "icon_url" in app:
-            icon_error = _icon_url_error(app["icon_url"])
+            icon_error = _registry_url_error(app["icon_url"])
             if icon_error:
                 errors.append(f"{prefix}.icon_url: {icon_error}")
 

@@ -72,6 +72,21 @@ return {
     t.reject("invalid whole_sha256", index.decode(t.read("contracts/tests/fixtures/index-1.3.0-appshelf-missing-sha256.json")))
   end,
 
+  appshelfUrlsMatchContractValidation = function(t)
+    local body = t.read("contracts/examples/index-1.3.0.json")
+    local cases = assert(json.decode(t.read("contracts/tests/fixtures/index-1.3.0-url-cases.json")))
+    for _, case in ipairs(cases) do
+      for _, kind in ipairs({ "download", "source" }) do
+        local payload = assert(json.decode(body))
+        local field = kind .. "_url"
+        payload.apps[1][field] = case.url
+        local parsed, err = index.decode(assert(json.encode(payload)))
+        if case[kind] then assert(parsed, case.url .. ": " .. tostring(err))
+        else t.reject("invalid " .. field, parsed, err) end
+      end
+    end
+  end,
+
   versionGatesIndependentIconFields = function(t)
     local source = fixture.source("primary", 1)
     local app = fixture.app("example")

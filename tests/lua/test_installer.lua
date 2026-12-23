@@ -12,6 +12,20 @@ local function release(fake, version, files)
   return fake.serveArchive(app, fake.zip(fixture.runnable(app, files or { [target .. "lib/data.lua"] = "data" })))
 end
 
+local function appshelf(t, fake)
+  fake.source.hostAllowlist[#fake.source.hostAllowlist + 1] = "acstuff.club"
+  local app = assert(json.decode(t.read("contracts/examples/index-1.3.0.json"))).apps[1]
+  app._sourceId = fake.source.id
+  return app
+end
+
+local function serveAppshelf(fake, app, rawVersion, entry)
+  return fake.serveArchive(app, fake.zip({
+    ["SampleAppShelf/manifest.ini"] = fixture.appManifest(rawVersion),
+    ["SampleAppShelf/SampleAppShelf.lua"] = entry,
+  }))
+end
+
 return {
   installWritesManifestAfterPayload = function(t)
     local fake = fixture.new()
@@ -220,6 +234,53 @@ return {
       t.equal(fake.bytes(fixture.manifestPath), nil)
       t.equal(#fake.requests, 1)
     end
+  end,
+
+  appshelfDoesNotOfferTheInstalledArchiveAgainWhenVersionsDisagree = function(t)
+    local fake = fixture.new()
+    local app = appshelf(t, fake)
+    serveAppshelf(fake, app, "0.09", "return 'initial archive'")
+    local client = fake.client({ app }, nil, nil, "1.3.0")
+    assert(fixture.operation(client, "install", app.id))
+
+    app.version = "1.0.0"
+    serveAppshelf(fake, app, "0.09", "return 'replacement archive with an old manifest version'")
+    t.equal(client.snapshot().status[app.id], "update_available")
+    local result = assert(fixture.operation(client, "update", app.id))
+    t.equal(result.record.version, "1.0.0")
+    t.equal(client.snapshot().installed[app.id].version, "0.9.0")
+    t.equal(client.snapshot().status[app.id], "installed")
+    t.equal(client.snapshot().updates[app.id], nil)
+    t.reject("no newer", fixture.operation(client, "update", app.id))
+    t.equal(#fake.requests, 2)
+  end,
+
+  appshelfUpdatesToDifferentBytesAtTheSameVersionFromTheOriginalSource = function(t)
+    local fake = fixture.new()
+    local app = appshelf(t, fake)
+    serveAppshelf(fake, app, "0.09", "return 'original archive'")
+    local client = fake.client({ app }, nil, nil, "1.3.0")
+    local installed = assert(fixture.operation(client, "install", app.id)).record
+    serveAppshelf(fake, app, "0.09", "return 'replacement archive'")
+    assert(app.whole_sha256 ~= installed.sha256)
+
+    app._sourceId = "other-source"
+    t.equal(client.snapshot().updates[app.id], nil)
+    t.reject("original source", fixture.operation(client, "update", app.id))
+    app._sourceId = fake.source.id
+    app.version = "0.8.0"
+    t.equal(client.snapshot().updates[app.id], nil)
+    t.reject("no newer", fixture.operation(client, "update", app.id))
+    t.equal(#fake.requests, 1)
+
+    app.version = "0.9.0"
+    t.equal(client.snapshot().updates[app.id], "0.9.0")
+    local summary = assert(fixture.operation(client, "updateAll"))
+    t.equal(#summary.succeeded, 1)
+    t.equal(summary.succeeded[1].record.sha256, app.whole_sha256)
+    t.equal(fake.bytes(app.install_target .. "/SampleAppShelf.lua"), "return 'replacement archive'")
+    t.equal(client.snapshot().updates[app.id], nil)
+    t.equal(#fake.requests, 2)
   end,
 
   updatesPreserveUnownedFilesAndFixFileCase = function(t)
