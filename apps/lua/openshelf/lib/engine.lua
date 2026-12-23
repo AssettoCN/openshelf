@@ -31,7 +31,11 @@ local function updateEligible(app, old)
   if old and app._sourceId ~= old.source then
     return nil, "installed app updates require its original source"
   end
-  local order = old and semver.compare(app.version, old.version)
+  local minimumVersion = old and old.version
+  if old and old.committedVersion and semver.isNewer(old.committedVersion, minimumVersion) then
+    minimumVersion = old.committedVersion
+  end
+  local order = old and semver.compare(app.version, minimumVersion)
   local appshelf = old and old.packaging == "appshelf_zip" and app.packaging == "appshelf_zip"
   -- The digest identifies the installed archive even when its manifest version
   -- differs from the catalog or the source republishes the same version.
@@ -109,6 +113,7 @@ function engine.new(adapter, defaults, options)
     if not version or version == record.version then return record end
     local observed = {}
     for key, value in pairs(record) do observed[key] = value end
+    observed.committedVersion = record.version
     observed.version = version
     return observed
   end

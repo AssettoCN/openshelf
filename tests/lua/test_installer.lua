@@ -191,7 +191,9 @@ return {
     t.equal(client.snapshot().status[app.id], "installed")
 
     fake.put(manifestPath, fixture.appManifest("1.0"))
-    app.version = "1.0.0"
+    app.version = "0.9.9"
+    serveArchive("0.9.9")
+    assert(app.whole_sha256 ~= result.record.sha256)
     publishCatalog()
     t.equal(client.snapshot().installed[app.id].version, "1.0.0")
     t.equal(client.snapshot().updates[app.id], nil)
@@ -252,6 +254,38 @@ return {
     t.equal(client.snapshot().status[app.id], "installed")
     t.equal(client.snapshot().updates[app.id], nil)
     t.reject("no newer", fixture.operation(client, "update", app.id))
+    t.equal(#fake.requests, 2)
+  end,
+
+  appshelfRejectsVersionsBelowTheCommittedVersionEvenWithAnOlderLocalManifest = function(t)
+    local fake = fixture.new()
+    local app = appshelf(t, fake)
+    app.version = "1.0.0"
+    serveAppshelf(fake, app, "0.09", "return 'original archive'")
+    local client = fake.client({ app }, nil, nil, "1.3.0")
+    local installed = assert(fixture.operation(client, "install", app.id)).record
+    t.equal(installed.version, "1.0.0")
+    t.equal(client.snapshot().installed[app.id].version, "0.9.0")
+    local committedManifest = fake.bytes(fixture.manifestPath)
+
+    app.version = "0.9.0"
+    serveAppshelf(fake, app, "0.09", "return 'replacement archive'")
+    assert(app.whole_sha256 ~= installed.sha256)
+    t.equal(client.snapshot().status[app.id], "installed")
+    t.equal(client.snapshot().updates[app.id], nil)
+    t.reject("no newer", fixture.operation(client, "update", app.id))
+    local summary = assert(fixture.operation(client, "updateAll", { app.id }))
+    t.equal(#summary.skipped, 1)
+    assert(summary.skipped[1].reason:find("no newer", 1, true))
+    t.equal(#fake.requests, 1)
+    t.equal(fake.bytes(fixture.manifestPath), committedManifest)
+
+    app.version = "1.0.0"
+    t.equal(client.snapshot().updates[app.id], "1.0.0")
+    local replacement = assert(fixture.operation(client, "update", app.id)).record
+    t.equal(replacement.version, "1.0.0")
+    t.equal(replacement.sha256, app.whole_sha256)
+    t.equal(client.snapshot().updates[app.id], nil)
     t.equal(#fake.requests, 2)
   end,
 
