@@ -8,6 +8,12 @@ local mirrors = {}
 local payloadFields = { schemaVersion = true, updatedAt = true, mirrors = true }
 local mirrorFields = { id = true, name = true, baseUrl = true, priority = true, region = true, enabled = true, mode = true }
 local modes = { prefix = true, jsdelivr_gh = true, direct = true }
+local githubHosts = {
+  ["github.com"] = true,
+  ["raw.githubusercontent.com"] = true,
+  ["objects.githubusercontent.com"] = true,
+  ["codeload.github.com"] = true,
+}
 
 function mirrors.validateList(list)
   local size = json.arrayLength(list)
@@ -141,6 +147,9 @@ function mirrors.candidates(source, appOrUrl, list)
     diagnostics[1] = event(source, nil, "candidate", "disallowed", "warn", err)
     return candidates, diagnostics, "original URL rejected: " .. err
   end
+  if not githubHosts[allowedHost] then
+    return { { mirrorId = "direct", host = allowedHost, url = origin, bypassCircuit = true } }, diagnostics
+  end
   ok, err = mirrors.validateList(list)
   if not ok then return candidates, diagnostics, err end
 
@@ -202,8 +211,8 @@ function mirrors.new(adapter, options)
       if not active() then return end
       for i = start, #candidates do
         local candidate = candidates[i]
-        local key = source.id .. "/" .. candidate.mirrorId .. "/" .. candidate.host
-        local circuit, now = circuits[key], net.now(adapter)
+        local key = not candidate.bypassCircuit and (source.id .. "/" .. candidate.mirrorId .. "/" .. candidate.host)
+        local circuit, now = key and circuits[key], net.now(adapter)
         if circuit and circuit.untilTime and now and now < circuit.untilTime then
           record(candidate, "cooldown", "info")
         else
@@ -220,20 +229,22 @@ function mirrors.new(adapter, options)
               end
             end
             if not failure then
-              circuits[key] = nil
+              if key then circuits[key] = nil end
               record(candidate, "success", "info", nil, status)
               return finish({ body = body, status = status, mirrorId = candidate.mirrorId,
                 sourceId = source.id, host = candidate.host, validated = validated })
             end
-            local state = circuits[key] or { failures = 0 }
-            circuits[key] = state
-            state.failures = state.failures + 1
-            local failedAt = net.now(adapter)
             lastFailure = failure
             record(candidate, "failed", "warn", failure, status)
-            if state.failures >= threshold and failedAt then
-              state.untilTime = failedAt + cooldown
-              record(candidate, "circuit_open", "warn")
+            if key then
+              local state = circuits[key] or { failures = 0 }
+              circuits[key] = state
+              state.failures = state.failures + 1
+              local failedAt = net.now(adapter)
+              if state.failures >= threshold and failedAt then
+                state.untilTime = failedAt + cooldown
+                record(candidate, "circuit_open", "warn")
+              end
             end
             attempt(i + 1)
           end

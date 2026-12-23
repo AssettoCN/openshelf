@@ -117,6 +117,66 @@ return {
     assert(event(diagnostics, "disallowed"))
   end,
 
+  githubHostsKeepTheirMirrorRoutes = function(t)
+    local source, values = fixture.source("primary", 1), list()
+    local sha = string.rep("b", 40)
+    for host, suffix in pairs({
+      ["raw.githubusercontent.com"] = "/Owner/Repo/" .. sha .. "/main.lua",
+      ["objects.githubusercontent.com"] = "/github-release-asset/12/34",
+      ["codeload.github.com"] = "/Owner/Repo/zip/" .. sha,
+    }) do
+      source.hostAllowlist[#source.hostAllowlist + 1] = host
+      local origin = "https://" .. host .. suffix
+      local candidates = mirrors.candidates(source, origin, values)
+      t.equal(candidates[1].url, "https://ghfast.top/" .. origin)
+      t.equal(candidates[#candidates].url, origin)
+      if host == "raw.githubusercontent.com" then
+        t.equal(candidates[3].url, "https://fastly.jsdelivr.net/gh/Owner/Repo@" .. sha .. "/main.lua")
+      end
+    end
+  end,
+
+  otherHostsGoDirectWithoutCircuitCooldown = function(t)
+    local source, fake, values = fixture.source("primary", 1), fixture.new(), list()
+    source.hostAllowlist[#source.hostAllowlist + 1] = "acstuff.club"
+    local client = assert(mirrors.new(fake.adapter, { failureThreshold = 1 }))
+    local url = "https://acstuff.club/app/app-loader/sample-appshelf.zip"
+    local github = fixture.app("demo").download_url
+    local proxy = "https://ghfast.top/" .. github
+    fake.routes[proxy] = { status = 503, body = "offline" }
+    fake.routes["https://gh-proxy.com/" .. github] = { body = "github archive" }
+    local response, err, events = fetch(client, source, github, values)
+    t.equal(assert(response, err).mirrorId, "proxy")
+    assert(event(events, "circuit_open", "ghfast"))
+
+    fake.requests = {}
+    local candidates = mirrors.candidates(source, url, { values[1], values[3] })
+    t.equal(#candidates, 1)
+    t.equal(candidates[1].url, url)
+    t.equal(mirrors.candidates(source, source.url, {})[1].url, source.url)
+    t.equal(#mirrors.candidates(source, "https://acstuff.club.evil/app.zip", values), 0)
+
+    fake.routes[url] = { status = 503, body = "offline" }
+    for _ = 1, 2 do
+      response, err, events = fetch(client, source, url, values)
+      t.reject("all mirror candidates failed", response, err)
+      assert(event(events, "failed", "direct"))
+      t.equal(event(events, "circuit_open"), nil)
+      t.equal(event(events, "cooldown"), nil)
+    end
+    fake.routes[url] = { body = "appshelf archive" }
+    response, err, events = fetch(client, source, url, values)
+    t.equal(assert(response, err).mirrorId, "direct")
+    t.equal(#fake.requests, 3)
+    for _, request in ipairs(fake.requests) do t.equal(request, url) end
+
+    fake.requests = {}
+    response, err, events = fetch(client, source, github, values)
+    t.equal(assert(response, err).mirrorId, "proxy")
+    assert(event(events, "cooldown", "ghfast"))
+    t.equal(fake.requests[1], "https://gh-proxy.com/" .. github)
+  end,
+
   mirrorFallbackAndCircuitBreaker = function(t)
     local source, fake = fixture.source("primary", 1), fixture.new()
     local client = assert(mirrors.new(fake.adapter))

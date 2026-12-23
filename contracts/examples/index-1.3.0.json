@@ -1,0 +1,32 @@
+{
+  "$meta": {
+    "schemaVersion": "1.3.0",
+    "generatedAt": "2026-12-22T00:00:00Z",
+    "source": "https://openshelf.acmods.cn/api/v1/index.json",
+    "phase": 1,
+    "count": 1
+  },
+  "apps": [
+    {
+      "id": "sample-appshelf",
+      "name": "Sample AppShelf App",
+      "version": "0.9.0",
+      "type": "lua_app",
+      "install_target": "apps/lua/SampleAppShelf",
+      "source": "csp_appshelf",
+      "source_url": "https://acstuff.club/app/sample-appshelf",
+      "min_csp_build": 3245,
+      "packaging": "appshelf_zip",
+      "download_url": "https://acstuff.club/app/app-loader/sample-appshelf.zip",
+      "whole_sha256": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "size": 19456,
+      "strip_outer_dirs": 1,
+      "license": "MIT",
+      "security": {
+        "status": "pass",
+        "rules_version": "1.0.0",
+        "reviewed_at": "2026-12-22T00:00:00Z"
+      }
+    }
+  ]
+}

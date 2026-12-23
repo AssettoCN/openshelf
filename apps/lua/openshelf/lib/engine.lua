@@ -95,6 +95,19 @@ function engine.new(adapter, defaults, options)
     return model, parseError, bytes
   end
 
+  local function observedRecord(id, record)
+    if not record or record.packaging ~= "appshelf_zip" then return record end
+    local target = plan.target(id, record)
+    if not archive.target(target) then return record end
+    local ini = transaction.read(fs, target .. "/manifest.ini")
+    local version = archive.manifestVersion(ini, true)
+    if not version or version == record.version then return record end
+    local observed = {}
+    for key, value in pairs(record) do observed[key] = value end
+    observed.version = version
+    return observed
+  end
+
   local manifestStorage = { writeAtomic = function(filename, bytes) return transaction.write(fs, filename, bytes) end }
   local function timestamp()
     local fn = adapter.clock and adapter.clock.nowRFC3339
@@ -121,6 +134,7 @@ function engine.new(adapter, defaults, options)
     local updates, progress, status = {}, {}, {}
     local installed = model and model.apps
     if installed then
+      for id, record in pairs(installed) do installed[id] = observedRecord(id, record) end
       for _, app in ipairs(catalog and catalog.apps or {}) do
         local old = installed[app.id]
         local eligible = old and not client.isProtected(app) and not client.isProtected(old)
@@ -182,7 +196,9 @@ function engine.new(adapter, defaults, options)
     if result then
       result.warnings, result.diagnostics = op.warnings, op.diagnostics or {}
       if not op.self and result.status ~= "uninstalled" then
-        local noticed, noticeError = callAc("noticeNewApp", op.id)
+        local record = result.record
+        local cspId = record.packaging == "appshelf_zip" and archive.target(record.installTarget) or op.id
+        local noticed, noticeError = callAc("noticeNewApp", cspId)
         if noticed ~= true then op.warnings[#op.warnings + 1] = noticeError or "CSP did not reload the installed app" end
       end
     end
@@ -344,7 +360,7 @@ function engine.new(adapter, defaults, options)
     else
       if status == "installed" and old then return finish(op, nil, "app is already installed") end
       if status == "updated" then
-        local eligible, reason = updateEligible(app, old)
+        local eligible, reason = updateEligible(app, observedRecord(app.id, old))
         if not eligible then return finish(op, nil, reason) end
       end
       local ok
@@ -466,7 +482,7 @@ function engine.new(adapter, defaults, options)
     if client.isProtected(old) then finish(op, nil, "companion installation target is protected"); return noop end
     if status == "installed" and old then finish(op, nil, "app is already installed"); return noop end
     if status == "updated" then
-      ok, failure = updateEligible(app, old)
+      ok, failure = updateEligible(app, observedRecord(id, old))
       if not ok then finish(op, nil, failure); return noop end
     end
     ok, failure = running(archive.target(app.install_target), old ~= nil)
@@ -506,7 +522,8 @@ function engine.new(adapter, defaults, options)
     ok, failure = manifest.remove(model, id, now)
     if not ok then return finish(op, nil, failure) end
 
-    local native = acCapabilities.uninstallApp and path.caseKey(target) == path.caseKey("apps/lua/" .. id)
+    local cspId = old.packaging == "appshelf_zip" and archive.target(target) or id
+    local native = acCapabilities.uninstallApp and path.caseKey(target) == path.caseKey("apps/lua/" .. cspId)
       and plan.canRecycle(fs, target, owned)
     if not native then
       op.warnings[#op.warnings + 1] = "CSP directory uninstall is unavailable or unsafe; removing declared files only"
@@ -522,7 +539,7 @@ function engine.new(adapter, defaults, options)
         for _, item in ipairs(backups) do
           if item.bytes ~= nil then journal.remember(item.name, item.bytes) end
         end
-        local removed, nativeError = callAc("uninstallApp", id)
+        local removed, nativeError = callAc("uninstallApp", cspId)
         if removed ~= true then return nil, nativeError or "ac.uninstallApp failed" end
       end
       for _, item in ipairs(backups) do

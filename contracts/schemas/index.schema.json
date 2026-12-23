@@ -58,6 +58,32 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "apps": {
+            "contains": {
+              "anyOf": [
+                { "required": ["source"] },
+                { "required": ["source_url"] },
+                { "required": ["min_csp_build"] },
+                { "required": ["strip_outer_dirs"] },
+                { "properties": { "packaging": { "const": "appshelf_zip" } }, "required": ["packaging"] }
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "$meta": {
+            "properties": {
+              "schemaVersion": { "pattern": "^1\\.(?:[3-9]|[1-9][0-9]+)\\." }
+            }
+          }
+        }
+      }
     }
   ],
   "properties": {
@@ -185,7 +211,6 @@
         "type",
         "install_target",
         "packaging",
-        "repo",
         "download_url",
         "size",
         "license",
@@ -225,6 +250,20 @@
         "packaging": {
           "$ref": "packaging.schema.json#/$defs/packagingKind"
         },
+        "source": {
+          "enum": ["github", "csp_appshelf"],
+          "default": "github",
+          "description": "Catalog provenance. Requires schemaVersion >= 1.3.0 within v1."
+        },
+        "source_url": {
+          "$ref": "packaging.schema.json#/$defs/absoluteHttpsUrl",
+          "description": "Upstream details page or homepage. Requires schemaVersion >= 1.3.0 within v1."
+        },
+        "min_csp_build": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minimum CSP build code. Requires schemaVersion >= 1.3.0 within v1."
+        },
         "repo": {
           "$ref": "packaging.schema.json#/$defs/githubRepo"
         },
@@ -243,6 +282,10 @@
         "size": {
           "type": "integer",
           "minimum": 1
+        },
+        "strip_outer_dirs": {
+          "$ref": "packaging.schema.json#/$defs/appshelfZip/properties/strip_outer_dirs",
+          "description": "Required for appshelf_zip catalog entries."
         },
         "license": {
           "type": "string",
@@ -295,6 +338,34 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": ["source", "packaging"],
+            "properties": {
+              "source": { "const": "csp_appshelf" },
+              "packaging": { "const": "appshelf_zip" }
+            }
+          },
+          "else": {
+            "required": ["repo"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "packaging": { "const": "appshelf_zip" } },
+            "required": ["packaging"]
+          },
+          "then": {
+            "required": ["whole_sha256", "strip_outer_dirs"],
+            "properties": {
+              "download_url": { "$ref": "packaging.schema.json#/$defs/appshelfZip/properties/download_url" },
+              "whole_sha256": { "$ref": "packaging.schema.json#/$defs/appshelfZip/properties/whole_sha256" }
+            }
+          },
+          "else": {
+            "not": { "required": ["strip_outer_dirs"] }
+          }
+        },
         {
           "if": {
             "properties": { "packaging": { "const": "release_zip" } },

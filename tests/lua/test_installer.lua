@@ -1,7 +1,9 @@
 local fixture = require("fake_install")
 local catalog = require("lib/catalog")
 local hash = require("lib/hash")
+local json = require("lib/json")
 local network = require("fake_network")
+local registry = require("lib/registry")
 
 local id, target = "csp-radar", "apps/lua/csp-radar/"
 
@@ -133,6 +135,91 @@ return {
     t.equal(result.record.packaging, "source_zip")
     t.equal(fake.bytes(target .. "manifest.ini"), ini)
     assert(result.warnings[1]:find("unavailable", 1, true))
+  end,
+
+  appshelfCatalogInstallsDirectlyAndUsesTheLocalVersionForUpdates = function(t)
+    local fake = fixture.new()
+    local defaults = assert(registry.decodeDefaults(t.read("apps/lua/openshelf/defaults.json")))
+    fake.source, fake.mirrors = defaults.defaultRegistry, defaults.defaultMirrors
+    fake.routes[fake.source.mirrorsUrl] = { body = t.read("contracts/examples/mirrors.json") }
+    local payload = assert(json.decode(t.read("contracts/examples/index-1.3.0.json")))
+    local app = payload.apps[1]
+    local folder = "SampleAppShelf/"
+    local manifestPath = app.install_target .. "/manifest.ini"
+    local reader, client = catalog.new(fake.adapter, defaults), fake.client({})
+    local function publishCatalog()
+      local body = assert(json.encode(payload))
+      local fingerprint = network.fingerprint(body)
+      fingerprint.schemaVersion = payload["$meta"].schemaVersion
+      fingerprint.generatedAt = payload["$meta"].generatedAt
+      fake.routes[fake.source.md5Url] = { body = assert(json.encode(fingerprint)) }
+      fake.routes[fake.source.url] = { body = body }
+      reader.sync(nil, function(result, err) client.setCatalog(assert(result, err)) end)
+    end
+    local function serveArchive(rawVersion)
+      fake.serveArchive(app, fake.zip({
+        [folder .. "manifest.ini"] = fixture.appManifest(rawVersion),
+        [folder .. "SampleAppShelf.lua"] = "function script.windowMain() end",
+      }))
+    end
+
+    serveArchive("0.09")
+    publishCatalog()
+    t.equal(client.snapshot().status[app.id], "not_installed")
+    local result = assert(fixture.operation(client, "install", app.id))
+    t.equal(result.record.packaging, "appshelf_zip")
+    t.equal(result.record.sha256, app.whole_sha256)
+    t.equal(fake.requests[4], app.download_url)
+    t.equal(#fake.requests, 4)
+    t.equal(fixture.count(fake, "noticeNewApp", "SampleAppShelf"), 1)
+    t.equal(fake.bytes(manifestPath), fixture.appManifest("0.09"))
+    t.equal(client.snapshot().installed[app.id].version, "0.9.0")
+    t.equal(client.snapshot().status[app.id], "installed")
+
+    fake.put(manifestPath, fixture.appManifest("1.0"))
+    app.version = "1.0.0"
+    publishCatalog()
+    t.equal(client.snapshot().installed[app.id].version, "1.0.0")
+    t.equal(client.snapshot().updates[app.id], nil)
+    t.reject("no newer", fixture.operation(client, "update", app.id))
+    t.equal(result.record.version, "0.9.0")
+
+    app.version = "1.1.0"
+    serveArchive("1.1")
+    publishCatalog()
+    t.equal(client.snapshot().updates[app.id], "1.1.0")
+    result = assert(fixture.operation(client, "update", app.id))
+    t.equal(result.status, "updated")
+    t.equal(fake.requests[#fake.requests], app.download_url)
+    t.equal(fake.bytes(manifestPath), fixture.appManifest("1.1"))
+    t.equal(client.snapshot().status[app.id], "installed")
+    result = assert(fixture.operation(client, "uninstall", app.id))
+    t.equal(result.status, "uninstalled")
+    t.equal(result.native, true)
+    t.equal(fixture.count(fake, "uninstallApp", "SampleAppShelf"), 1)
+    t.equal(fake.bytes(manifestPath), nil)
+    t.equal(client.snapshot().status[app.id], "not_installed")
+  end,
+
+  appshelfRejectsWrongBytesBeforeExtractionOrWriting = function(t)
+    for _, mismatch in ipairs({ "SHA-256 mismatch", "size mismatch" }) do
+      local fake = fixture.new()
+      fake.source.hostAllowlist[#fake.source.hostAllowlist + 1] = "acstuff.club"
+      local app = assert(json.decode(t.read("contracts/examples/index-1.3.0.json"))).apps[1]
+      app._sourceId = fake.source.id
+      local body = fake.zip({ ["SampleAppShelf/manifest.ini"] = fixture.appManifest("0.09") })
+      fake.serveArchive(app, body)
+      if mismatch == "size mismatch" then app.size = #body + 1
+      else app.whole_sha256 = string.rep("0", 64) end
+      local scans = 0
+      local scanZip = fake.adapter.fs.scanZip
+      fake.adapter.fs.scanZip = function(bytes) scans = scans + 1; return scanZip(bytes) end
+      t.reject(mismatch, fixture.operation(fake.client({ app }, nil, nil, "1.3.0"), "install", app.id))
+      t.equal(scans, 0)
+      t.equal(fixture.count(fake, "write"), 0)
+      t.equal(fake.bytes(fixture.manifestPath), nil)
+      t.equal(#fake.requests, 1)
+    end
   end,
 
   updatesPreserveUnownedFilesAndFixFileCase = function(t)
