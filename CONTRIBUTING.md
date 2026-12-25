@@ -1,6 +1,6 @@
 # Contributing to OpenShelf
 
-Thank you for contributing to OpenShelf! This repository is the initial v1 public contract and Lua companion repository under the MIT License.
+Thank you for contributing to OpenShelf! The public v1 contract and Lua companion are licensed under [AGPL-3.0](LICENSE).
 
 ## Ground Rules
 

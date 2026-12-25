@@ -62,4 +62,6 @@ pytest -q contracts/tests
 - Security policy: [SECURITY.md](SECURITY.md)
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Store / platform: <https://openshelf.acmods.cn/>
-- License: [MIT](LICENSE)
+- License: [AGPL-3.0](LICENSE)
+
+OpenShelf 伴侣与契约规范采用 AGPL-3.0 协议，货架收录的第三方插件保留各自原有的开源协议，不会因上架而改用 AGPL-3.0。

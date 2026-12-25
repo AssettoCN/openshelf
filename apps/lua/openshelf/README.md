@@ -44,7 +44,7 @@ python scripts/build_companion.py
 
 The build reads `[ABOUT] VERSION` from `manifest.ini` and prints the ZIP size and SHA-256.
 The output is `dist/openshelf-<VERSION>.zip` with all files under `apps/lua/openshelf/`.
-The builder verifies the entries against `companion-files.txt`, checks that the bundled MIT
+The builder verifies the entries against `companion-files.txt`, checks that the bundled AGPL-3.0
 `LICENSE` matches the repository copy, and writes stored entries in sorted order with fixed
 timestamps and permissions. Stored entries make the ZIP independent of the platform's
 compression library. Compare the reported byte count and SHA-256 with the ZIP from the
